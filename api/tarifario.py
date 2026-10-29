@@ -49,7 +49,14 @@ BLOQUE_BASE = 5        # horas incluidas en la renta; arriba de eso se cobra ext
 #
 # POR ESO EL DEFAULT ES NOCHE ENTERA y la duracion no mueve el precio: lo que
 # lo mueve es la hora de salida.
-DESC_TEMPRANO = {20: 0.18, 21: 0.12, 22: 0.07, 23: 0.0}
+# El ancla de las 22:00 bajo de 7% a 3% el 28-oct-2026. Con los numeros de
+# aqui arriba el 7% no se pagaba: regalaba $4,000 de renta de viernes
+# ($3,448 de contribucion) para recuperar $2,886 brutos ($2,015). El
+# empate esta en 4%, y como la reapertura ademas puede no ocurrir -- 50
+# invitados no desalojan a las 22:00 en punto -- la casa se queda con el
+# margen. Las anclas de 20:00 y 21:00 NO se tocan: de esas horas no hay
+# medicion de cuanto recupera reabrir.
+DESC_TEMPRANO = {20: 0.18, 21: 0.12, 22: 0.03, 23: 0.0}
 
 
 def descuento_temprano(fin_abs):
@@ -87,6 +94,81 @@ CIERRE = 2             # Rosso cierra a las 2:00 am (ultima cuenta 1:00 am)
 COCINA_CIERRA = 23     # la cocina cierra a las 11:00 pm
 
 
+# --- fechas premium -------------------------------------------------------
+# PISO de renta en pesos (con IVA) y motivo. El piso NUNCA baja la renta:
+# si la del dia ya es mayor, gana la del dia.
+#
+# Referencia para calibrar: la renta de sabado de lista es $66,500.
+# Dos de estos pisos se fijaron con una solicitud enfrente (Halloween, el
+# 15-oct; el 31-oct-2026, el 20-oct). Los demas son valores por defecto y se
+# confirman caso por caso: por eso toda fecha premium dispara el freno en
+# Telegram antes de que salga nada.
+PREMIUM_ANUAL = {
+    (12, 31): (133000, "Fin de Año"),
+    (11,  1): ( 83000, "Día de Muertos"),
+    (11,  2): ( 83000, "Día de Muertos"),
+    (10, 31): ( 80000, "Halloween"),
+    ( 9, 15): ( 93000, "Grito de Independencia"),
+    ( 2, 14): ( 86000, "San Valentín"),
+    (12, 25): ( 70000, "Navidad"),
+    (12, 24): ( 50000, "Nochebuena"),   # noche de familia: la demanda es BAJA
+}
+
+# Fecha exacta. GANA sobre la anual.
+PREMIUM_FECHA = {
+    # Gran Premio de Mexico 2026: viernes 30-oct a domingo 1-nov (formula1.com).
+    # El sabado 31 acumula clasificacion + Halloween + Gran Desfile de Dia de
+    # Muertos; la hoteleria de Roma/Condesa esa noche corre a ~4x un sabado
+    # normal (medicion en Booking, 20-oct-2026).
+    # Mexico Tech Week 2026: 26-oct a 1-nov, en sedes por toda la ciudad
+    # (mexicotechweek.mx). Mexico Tech Town abre del 27 al 29. Piso 0 = sólo
+    # avisa; se decidió cobrar lista el 28-oct (decidido el 22-oct-2026).
+    "2026-10-26": (0, "Mexico Tech Week"),
+    "2026-10-27": (0, "Mexico Tech Week · abre Mexico Tech Town"),
+    "2026-10-28": (0, "Mexico Tech Week · Mexico Tech Town"),
+    "2026-10-29": (0, "Mexico Tech Week · cierra Mexico Tech Town"),
+    "2026-10-30": (100000, "viernes del Gran Premio de México + Mexico Tech Week"),
+    "2026-10-31": (120000, "sábado del Gran Premio (clasificación) + Halloween + Gran Desfile de Día de Muertos"),
+    "2026-11-01": (100000, "domingo de la carrera del Gran Premio + cierre de Tech Week"),
+}
+
+# Años con calendario de Gran Premio cargado.
+ANIOS_CON_GP = {2026}
+
+
+def premium(fecha):
+    """(piso de renta, motivo) de una fecha. (0, None) si es noche normal.
+
+    Una entrada con piso 0 y motivo SI es fecha premium: avisa en Telegram
+    pero no mueve el precio. Es para semanas donde la demanda sube y el
+    precio lo quiere decidir Pablo caso por caso (Mexico Tech Week).
+    """
+    exacta = PREMIUM_FECHA.get(fecha.isoformat())
+    if exacta is not None:
+        return exacta
+    return PREMIUM_ANUAL.get((fecha.month, fecha.day), (0, None))
+
+
+def avisos_premium(fecha, piso, motivo):
+    """Lo que Pablo tiene que ver en Telegram de esta fecha."""
+    av = []
+    if piso:
+        av.append(
+            f"🔴 FECHA PREMIUM · {motivo}. La renta tiene piso de "
+            f"${piso:,} ({piso / RENTA[5]:.2f}× la de un sábado). "
+            f"NO MANDAR SIN REVISAR EL PRECIO.")
+    elif motivo:
+        av.append(
+            f"🟡 FECHA DE ALTA DEMANDA · {motivo}. El tarifario NO le subió nada: "
+            f"cotizó a lista. DECIDE TÚ EL PRECIO ANTES DE MANDAR.")
+    if fecha.month in (10, 11) and fecha.year not in ANIOS_CON_GP:
+        av.append(
+            f"⚠️ No hay calendario del Gran Premio cargado para {fecha.year}. "
+            f"Si esa fecha cae en fin de semana de F1, el precio está bajo: "
+            f"actualiza PREMIUM_FECHA en tarifario.py.")
+    return av
+
+
 def uplift(fecha):
     """+15% de noviembre en adelante (Buen Fin, posadas).
 
@@ -106,7 +188,7 @@ def _hora_24(texto):
 
     Devuelve horas con fraccion: los minutos SI cuentan. La version anterior
     los tiraba, asi que un evento pedido a las 7:30 pm se cotizaba e imprimia
-    como de 7:00 pm (caso Andrea Martinez, 23-oct-2026).
+    como de 7:00 pm (caso del 23-oct-2026).
     """
     t = str(texto or "").strip().lower()
     m = re.search(r"(\d{1,2})(?::(\d{2}))?", t)
@@ -173,12 +255,18 @@ def cotizar_grupo(fecha, pax):
     """Mesa reservada con Rosso abierto. Minimo = justa parte de la noche x 1.15."""
     venta = VENTA_NOCHE[fecha.weekday()] * uplift(fecha)
     justa = (pax / LUGARES) * BLOQUE * venta
-    por_pax = max(PISO_PAX, redondear(justa * 1.15 / max(pax, 1), 100))
+    # en grupo el piso premium se traduce a multiplicador: cuanto vale esa
+    # noche contra un sabado bueno, que es contra lo que esta calibrado el piso
+    piso_premium, motivo_premium = premium(fecha)
+    mult = max(1.0, piso_premium / RENTA[5]) if piso_premium else 1.0
+    por_pax = max(PISO_PAX, redondear(justa * 1.15 * mult / max(pax, 1), 100))
     minimo = por_pax * pax
     return {"modalidad": "grupo", "por_persona": por_pax, "minimo": minimo,
             "servicio": round(minimo * SERVICIO), "total": round(minimo * (1 + SERVICIO)),
             "anticipo": min(5000, redondear(minimo * 0.3, 500)),
-            "justa_parte": round(justa), "avisos": []}
+            "justa_parte": round(justa),
+            "premium": piso_premium, "motivo_premium": motivo_premium,
+            "avisos": avisos_premium(fecha, piso_premium, motivo_premium)}
 
 
 def cotizar_exclusiva(fecha, pax, horas=5, hora=None):
@@ -211,6 +299,8 @@ def cotizar_exclusiva(fecha, pax, horas=5, hora=None):
             f"cotización sin resolverlo primero con el cliente.")
 
     # --- renta: plana, con descuento solo si desocupan temprano de verdad
+    piso_premium, motivo_premium = premium(fecha)
+    avisos.extend(avisos_premium(fecha, piso_premium, motivo_premium))
     renta = RENTA[d]
     desc = 0.0
     if fin is not None and cabe:
@@ -219,10 +309,39 @@ def cotizar_exclusiva(fecha, pax, horas=5, hora=None):
         desc = descuento_temprano(fin_abs)
         if desc > 0:
             renta = redondear(renta * (1 - desc), 500)
+            # el piso es piso: el descuento por desocupar temprano no lo perfora
             avisos.append(
                 f"descuento de {desc:.0%} en la renta: desocupan a las "
                 f"{hora_bonita(fin_abs)} y ROSSO alcanza a reabrir. A partir de "
                 f"las 11:00 pm ya no aplica.")
+
+    if piso_premium and renta < piso_premium:
+        renta = piso_premium
+        if desc > 0:
+            # el piso se lo comio: el aviso de descuento ya no es cierto
+            avisos[:] = [a for a in avisos if not a.startswith("descuento de")]
+            avisos.append(
+                f"el descuento por desocupar temprano NO aplica: el piso de "
+                f"fecha premium (${piso_premium:,}) manda sobre la renta con descuento.")
+        desc = 0.0
+
+    # Lo que de verdad cuesta UNA hora mas. La condicion la ofrecia al precio
+    # pelado de HORA_EXTRA, pero salir mas tarde recorta el descuento por
+    # desocupar temprano: un evento que sale a las 22:00 y se estira a las
+    # 23:00 pierde el descuento entero, asi que esa hora valia $8,000 y se
+    # vendia en $6,000 (revision de la cotizacion del 27-nov-2026).
+    # Se recalcula con la misma receta de arriba en vez de refactorizarla:
+    # el bloque del descuento tambien arma avisos y no se toca.
+    def _renta_si_salen_a(h):
+        r = RENTA[d]
+        dd = descuento_temprano(h) if (h is not None and cabe) else 0.0
+        if dd > 0:
+            r = redondear(r * (1 - dd), 500)
+        return max(r, piso_premium) if piso_premium else r
+
+    _ini_abs = _hora_24(hora)
+    salto_renta = (max(0, _renta_si_salen_a(_ini_abs + horas + 1) - renta)
+                   if _ini_abs is not None and cabe else 0)
 
     horas_extra = max(0, horas - BLOQUE_BASE)
     extra = horas_extra * HORA_EXTRA[d]
@@ -245,7 +364,10 @@ def cotizar_exclusiva(fecha, pax, horas=5, hora=None):
     subtotal = renta + cmg + extra
     total = round(subtotal * (1 + SERVICIO))
     return {"modalidad": "exclusiva", "renta": renta, "minimo": cmg,
+            "premium": piso_premium, "motivo_premium": motivo_premium,
             "hora_extra": HORA_EXTRA[d], "horas_extra": horas_extra,
+            "salto_renta": salto_renta,
+            "costo_hora_extra": HORA_EXTRA[d] + salto_renta,
             "extra": extra, "subtotal": subtotal,
             "servicio": round(subtotal * SERVICIO), "total": total,
             "anticipo": redondear(total * 0.5, 500),
@@ -254,7 +376,13 @@ def cotizar_exclusiva(fecha, pax, horas=5, hora=None):
             "descuento_temprano": desc,
             "horario_cabe": cabe, "hora_inicio": _hora_24(hora), "hora_fin": fin,
             "cocina_alcanza": fin is None or (_hora_24(hora) or 0) + horas <= COCINA_CIERRA,
-            "pasa_cierre": fin is not None and (_hora_24(hora) or 0) + horas > CIERRE + 24,
+            # >= y no >: un evento de 8 pm a 2 am termina EXACTO a la hora de
+            # cierre y se lleva la noche entera. Con el `>` se clasificaba como
+            # que la casa alcanza a reabrir y el PDF salia diciendo «a las 2:00
+            # am cerramos su evento, no la casa: quien quiera quedarse es
+            # bienvenido hasta las 2:00 am» (28-oct-2026).
+            "pasa_cierre": (fin is not None
+                            and (_hora_24(hora) or 0) + horas >= CIERRE + 24),
             "de_pie": max(0, pax - AFORO_SENTADOS),
             "avisos": avisos}
 

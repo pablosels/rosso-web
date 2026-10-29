@@ -29,6 +29,22 @@ import vinilos as vinilos_mod
 import sello as sello_mod
 import marcador as marcador_mod
 import freno as freno_mod
+try:
+    import lector
+except Exception as e:   # noqa: BLE001
+    # lector.py es nuevo: si no llega al despliegue o trae un error, el bot
+    # vuelve a su comportamiento anterior y el sitio sigue vivo. Un import
+    # pelado aqui tumbaria tambien /carta, que es lo que lee la pagina.
+    print("LECTOR NO CARGÓ:", repr(e))
+
+    class _LectorNulo:
+        leer = staticmethod(lambda *a, **k: [])
+        freno = staticmethod(lambda *a, **k: False)
+        muta_crew = staticmethod(lambda *a, **k: False)
+        bloque_telegram = staticmethod(lambda *a, **k: "")
+        bloque_pdf = staticmethod(lambda *a, **k: None)
+
+    lector = _LectorNulo()
 import cotizador
 import pdf_cotizacion
 import correo as correo_mod
@@ -108,20 +124,59 @@ def _options(_p=""):
     return make_response("", 204)
 
 
+TG_LIMITE = 4096   # tope duro de Telegram; arriba de eso rechaza el mensaje entero
+
+
+def tg_txt(s):
+    """Escapa el texto del CLIENTE para que no rompa el parseo HTML del aviso.
+
+    Un mensaje con «&» o «<» tumbaba el aviso completo y Pablo no se enteraba
+    de que habia entrado una solicitud.
+    """
+    return (str(s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
 def telegram(texto, archivo=None, nombre_archivo=None):
+    """Manda el aviso. Si falla, lo DICE en el log: es el unico canal de Pablo."""
     if not (TG_TOKEN and TG_CHAT):
-        print("telegram: sin credenciales, mensaje:", texto[:200])
-        return
+        print("TELEGRAM NO ENVIADO (sin credenciales):", texto[:300])
+        return False
+    if len(texto) > TG_LIMITE:
+        print(f"telegram: mensaje de {len(texto)} caracteres, lo recorto a {TG_LIMITE}")
+        texto = texto[:TG_LIMITE - 40] + "\n\n[...recortado]"
     base = f"https://api.telegram.org/bot{TG_TOKEN}"
-    r = requests.post(f"{base}/sendMessage", timeout=20,
-                      data={"chat_id": TG_CHAT, "text": texto, "parse_mode": "HTML",
-                            "disable_web_page_preview": True})
+    try:
+        r = requests.post(f"{base}/sendMessage", timeout=20,
+                          data={"chat_id": TG_CHAT, "text": texto, "parse_mode": "HTML",
+                                "disable_web_page_preview": True})
+    except Exception as e:
+        print(f"TELEGRAM NO ENVIADO ({type(e).__name__}: {e}). Mensaje perdido:", texto[:300])
+        return False
+    enviado = r.ok
+    if not r.ok:
+        # el reintento sin HTML salva el caso mas comun: una etiqueta mal formada
+        print(f"TELEGRAM RECHAZADO {r.status_code}: {r.text[:300]}")
+        try:
+            r2 = requests.post(f"{base}/sendMessage", timeout=20,
+                               data={"chat_id": TG_CHAT, "text": texto,
+                                     "disable_web_page_preview": True})
+            print("telegram: reintento sin HTML ->", "ok" if r2.ok else f"tambien fallo {r2.status_code}")
+            # devolvia r.ok del PRIMER intento: un reintento exitoso se reportaba
+            # como falla y quien llama podia mandar el aviso dos veces
+            enviado = r2.ok
+        except Exception as e:
+            print(f"telegram: el reintento sin HTML fallo ({type(e).__name__}: {e})")
     if archivo:
-        with open(archivo, "rb") as fh:
-            requests.post(f"{base}/sendDocument", timeout=60,
-                          data={"chat_id": TG_CHAT},
-                          files={"document": (nombre_archivo or os.path.basename(archivo), fh)})
-    return r.ok
+        try:
+            with open(archivo, "rb") as fh:
+                rd = requests.post(f"{base}/sendDocument", timeout=60,
+                                   data={"chat_id": TG_CHAT},
+                                   files={"document": (nombre_archivo or os.path.basename(archivo), fh)})
+            if not rd.ok:
+                print(f"TELEGRAM: el PDF no se envio {rd.status_code}: {rd.text[:200]}")
+        except Exception as e:
+            print(f"TELEGRAM: el PDF no se envio ({type(e).__name__}: {e})")
+    return enviado
 
 
 def dinero(n):
@@ -317,7 +372,7 @@ def correo_prueba():
         imap = imaplib.IMAP4_SSL("imap.gmail.com", 993)
         info["login"] = imap.login(correo_mod.USUARIO, correo_mod.CLAVE)[0]
         info["carpeta"] = correo_mod._carpeta_borradores(imap)
-        ok, datos = imap.append(f'"{info["carpeta"]}"', "\Draft", imaplib.Time2Internaldate(time.time()),
+        ok, datos = imap.append(f'"{info["carpeta"]}"', r"\Draft", imaplib.Time2Internaldate(time.time()),
                                 correo_mod.armar(correo_mod.USUARIO, "Prueba de borrador ROSSO", "Si ves esto, la API ya deja borradores.").as_bytes())
         info["append"] = [ok, str(datos)[:200]]
         imap.logout()
@@ -636,23 +691,80 @@ def clientes_cumples():
 
 
 # ------------------------------------------------------------------ locación para producciones
+# Tarifa de locacion, calibrada contra mercado el 27-oct-2026 (Filma Facil
+# $16,000-35,000 por jornada de 12 h; Inhouse Work $1,400/hora en casonas).
+LOC_JORNADA = 17000     # 8 horas, sin IVA
+LOC_EXTRA = 2250        # cada hora arriba de 8
+LOC_HORA = 2200         # jornadas cortas, con minimo de 3 horas
+LOC_LUNES = 23000       # 12 h el lunes, que ROSSO cierra: no hay noche que perder
+LOC_LIMPIEZA = 1500
+LOC_DEPOSITO = 10000    # reembolsable
+LOC_ADENTRO = 12        # personas simultaneas trabajando en los 40 m2
+LOC_CREW_GRANDE = 15    # arriba de esto huele a campaña de marca: avisar a Pablo
+LOC_CREW_SIEMPRE = 20   # de aqui arriba el aviso no se calla por mas que el mensaje
+                        # diga «proyecto chico»: con 20 personas ya no es creible
+
 TIPOS_PRODUCCION = {"foto": "Fotografía", "video": "Video / comercial", "cine": "Cine / serie", "redes": "Contenido para redes",
                     "podcast": "Podcast / grabación", "otro": "Otro"}
 NECESIDADES = {"barra": "Barra con bartender", "audio": "Audio y cabina de DJ", "cocina": "Cocina de Pavorosso",
                "vestidor": "Espacio de vestidor / maquillaje", "carga": "Carga y descarga por la calle"}
 
 
-def armar_cotizacion_locacion(sol, fecha, horas, crew, nec, renta, abierto):
+def horas_locacion(horas, abierto):
+    """Las horas que de verdad se COBRAN. El minimo es de 3."""
+    if horas >= 12 and not abierto:
+        return 12
+    return horas if horas >= 8 else max(3, horas)
+
+
+def hora_llamado(texto):
+    """El llamado de una produccion a las "9:00" es de la MANANA.
+
+    tf._hora_24 asume pm cuando no hay marca porque esta hecho para eventos
+    de noche. En locacion es al revés: se graba de dia.
+    """
+    h = tf._hora_24(texto)
+    if h is None:
+        return None
+    t = str(texto or "").lower()
+    if "pm" not in t and "p.m" not in t and h >= 12:
+        m = re.search(r"(\d{1,2})", t)
+        if m and int(m.group(1)) <= 11:
+            h -= 12
+    return h
+
+
+def ventana_locacion(fecha):
+    """Hasta qué hora puede seguir una producción el día que abrimos."""
+    return 14 if fecha.weekday() == 6 else 16
+
+
+def armar_cotizacion_locacion(sol, fecha, horas, crew, nec, renta, abierto, cabe=True):
     """Cotización de locación: renta del lugar por horas + IVA; extras listados como aparte."""
     dia = tf.fecha_larga(fecha, "es")
-    iva = round(renta * 0.16)
-    total = renta + iva
+    cobradas = horas_locacion(horas, abierto)
+    limite = ventana_locacion(fecha)
+    # El documento no imprimia hora de salida: el campo HORARIO decia «Desde las
+    # 9:00 am» y el unico reloj era la VENTANA del dia («antes de las 4:00 pm»),
+    # asi que por escrito habilitaba 7 horas al precio de 6.
+    _ini = hora_llamado(sol["hora"])
+    _fin = (_ini + cobradas) if _ini is not None else None
+    horario = (rango_horario(_ini, _fin, True, f"Desde las {sol['hora']}")
+               if _fin is not None else f"Desde las {sol['hora']}")
+    salida = tf.hora_bonita(_fin) if _fin is not None else ""
+    # La limpieza va en TODAS las locaciones, cualquier dia (Pablo, 28-oct): el
+    # salon tiene que quedar listo para abrir y eso no lo cubre la limpieza de
+    # rutina. Monto plano: limpiar no cuesta mas por ser fecha premium, asi que
+    # el factor de fecha ya se aplico a la renta y aqui no vuelve a entrar.
+    subtotal = renta + LOC_LIMPIEZA
+    iva = round(subtotal * 0.16)
+    total = subtotal + iva
     if horas >= 12 and not abierto:
         concepto = "Jornada completa de 12 horas, lunes"
     elif horas >= 8:
         concepto = f"Jornada de 8 horas" + (f" + {horas - 8} hora{'s' if horas - 8 > 1 else ''} extra" if horas > 8 else "")
     else:
-        concepto = f"{max(3, horas)} horas de locación" + (" (mínimo 3)" if horas < 3 else "")
+        concepto = f"{cobradas} horas de locación" + (" (mínimo 3)" if horas < 3 else "")
     extras = [NECESIDADES[n] for n in nec]
     tipo = TIPOS_PRODUCCION.get(sol["tipo"], "Producción")
     return {
@@ -660,26 +772,58 @@ def armar_cotizacion_locacion(sol, fecha, horas, crew, nec, renta, abierto):
         "idioma": "es",
         "kicker": "Cotización de locación",
         "titulo": (sol["proyecto"] or tipo) + " en ROSSO",
-        "subtitulo": f"{dia} · llamado {sol['hora']} · {horas} h · equipo de {crew}",
-        "cliente": sol["nombre"] + (f" · {sol['proyecto']}" if sol["proyecto"] else ""),
-        "fecha": dia, "horario": f"Desde las {sol['hora']}", "duracion": f"{horas} horas",
+        "subtitulo": f"{dia} · llamado {sol['hora']} · {cobradas} h · equipo de {crew}",
+        "cliente": sol["nombre"] + (f" · {sol['proyecto']}"
+                                    if sol["proyecto"] and sol["proyecto"].strip().lower() != sol["nombre"].strip().lower()
+                                    else ""),
+        "fecha": dia, "horario": horario,
+        "duracion": f"{cobradas} horas" + (" (mínimo de 3)" if cobradas > horas else ""),
         "invitados": f"{crew} personas entre equipo y talento", "modalidad": f"Locación · {tipo}",
         "intro": ("Gracias por pensar en ROSSO como set. Somos un speakeasy de 40 m² en Puebla 329, Roma Norte: "
                   "barra completa con bancas alrededor, cabina de DJ de frente a la entrada y techo de círculos de luz, disponible en las horas en que "
                   "el bar está cerrado. Aquí va la propuesta para tu fecha; cualquier detalle lo ajustamos por WhatsApp."),
         "bloques": [
             {"tipo": "tabla", "titulo": "La locación",
-             "nota": "Renta solo del lugar: acceso, luz de sala y energía. " + ("Ese día abrimos al público; la producción debe terminar antes de las 4:00 pm (domingo 2:00 pm)." if abierto else "Lunes: el espacio es tuyo el día completo."),
-             "filas": [[concepto, dinero(renta), True], ["IVA 16%", dinero(iva), False]],
+             "nota": ("Renta del lugar —acceso, luz de sala y energía— más la limpieza "
+                      "profunda posterior, que va en toda locación. ") + (
+                 "Lunes: el espacio es tuyo el día completo." if not abierto else
+                 ((f"Ese día abrimos al público: su llamado corre de {horario} y el salón "
+                   f"queda desocupado a las {salida} en punto. Esa es la hora de salida, no "
+                   f"una referencia." if salida else
+                   f"Ese día abrimos al público, así que la producción corre de día y termina "
+                   f"antes de las {limite - 12}:00 pm.") if cabe else
+                  f"El llamado que nos pides no cabe: ese día abrimos al público y la producción "
+                  f"tiene que terminar antes de las {limite - 12}:00 pm. Dinos a qué hora pueden "
+                  f"empezar y lo ajustamos, o lo movemos a un lunes, que es el día que tenemos libre.")),
+             "filas": [[concepto, dinero(renta), True],
+                       ["Limpieza profunda posterior", dinero(LOC_LIMPIEZA), False],
+                       ["Subtotal", dinero(subtotal), False],
+                       ["IVA 16%", dinero(iva), False]],
              "total": dinero(total) + " MXN", "etiqueta_total": "TOTAL"},
             {"tipo": "vinetas", "titulo": "Se cotiza aparte, según lo que necesiten",
              "items": (extras or ["Barra con bartender", "Audio y cabina de DJ", "Cocina de Pavorosso", "Personal de apoyo"])
                       + ["Cualquier otro requerimiento de producción que nos cuentes por WhatsApp."]},
             {"tipo": "vinetas", "titulo": "Condiciones",
-             "items": ["Apartado del 50% para bloquear la fecha; el resto el día del llamado.",
-                       "Carga y descarga por la calle; el acceso es por la cocina de Pavorosso.",
-                       "Aforo máximo de 50 personas entre equipo y talento.",
-                       "Precios en pesos mexicanos. Vigencia de 10 días naturales."]},
+             "items": [
+                 "Apartado del 50% para bloquear la fecha; el resto el día del llamado.",
+                 f"Depósito en garantía de {dinero(LOC_DEPOSITO)}, reembolsable dentro de "
+                 f"las 48 horas siguientes si el espacio se entrega sin daños. Es estándar "
+                 f"de locación y no sustituye al apartado.",
+                 "Carta responsiva por daños a mobiliario, barra, botellas y equipo, "
+                 "firmada por la producción antes del llamado.",
+                 "Copia de la póliza de responsabilidad civil de la producción, y "
+                 "constancia de que el crew está cubierto por riesgos de trabajo: la "
+                 "póliza de responsabilidad civil no cubre al propio equipo.",
+                 f"ROSSO son 40 m² ya amueblados. Caben {LOC_ADENTRO} personas trabajando "
+                 f"al mismo tiempo dentro del salón; maquillaje, vestuario, racks y "
+                 f"descanso de crew se resuelven fuera.",
+                 "Carga y descarga por la calle; el acceso es por la cocina de Pavorosso. "
+                 "Si ocupan banqueta o cajones, el aviso o permiso ante la Comisión de "
+                 "Filmaciones corre por cuenta de la producción.",
+                 f"La limpieza profunda posterior ({dinero(LOC_LIMPIEZA)}) ya está incluida "
+                 f"en el total: el salón tiene que quedar listo para abrir, y eso no lo "
+                 f"cubre la limpieza de rutina.",
+                 "Precios en pesos mexicanos, antes de IVA. " + texto_vigencia(fecha, "es")]},
         ],
         "cierre": f"ROSSO · WhatsApp +52 {WHATSAPP} · hola@rossospeakeasy.com · @rosso.speakeasy",
     }
@@ -720,6 +864,9 @@ def produccion():
     nec = d.get("necesidades") or []
     if isinstance(nec, str):
         nec = [nec]
+    elif not isinstance(nec, (list, tuple)):
+        # un numero en ese campo tumbaba el endpoint con 500 en el for
+        nec = []
     nec = [n for n in nec if n in NECESIDADES]
     tipo = _limpio(d.get("tipo"), 12)
     sol = {
@@ -730,6 +877,8 @@ def produccion():
         "necesidades": nec, "mensaje": _limpio(d.get("mensaje"), 1000),
         "canal": _limpio(d.get("canal"), 24) or "directo",
     }
+    sol["senales"] = lector.leer(sol["mensaje"], sol, "locacion")
+    frena_lector = lector.freno(sol["senales"])
     folio = "P" + fecha.strftime("%y%m%d") + "-" + secrets.token_hex(2).upper()
     try:
         guardar(f"producciones/{folio}.json", dict(sol, folio=folio))
@@ -738,15 +887,59 @@ def produccion():
     dia = tf.nombre_dia(fecha)
     abierto = fecha.weekday() != 0   # lunes cerrado: día libre completo
     if horas >= 12 and not abierto:
-        referencia = 16000
+        referencia = LOC_LUNES
     elif horas >= 8:
-        referencia = 12000 + (horas - 8) * 1500
+        referencia = LOC_JORNADA + (horas - 8) * LOC_EXTRA
     else:
-        referencia = max(3, horas) * 1800
-    aviso = "" if not abierto else " ⚠️ ese día abrimos; la producción tendría que terminar antes de la apertura."
+        referencia = max(3, horas) * LOC_HORA
+    if not abierto and horas >= 8:
+        # 11 h daban $23,750 contra $23,000 de 12 h: la escalera de horas
+        # se pasaba por encima de la jornada completa del lunes
+        referencia = min(referencia, LOC_LUNES)
+    cobradas = horas_locacion(horas, abierto)
+    limite = ventana_locacion(fecha)
+    # El calendario premium solo lo consultaba /eventos. El piso premium es de la
+    # NOCHE como evento y un rodaje de dia no se la come, asi que NO se usa como
+    # piso del dia: se aplica el mismo FACTOR que ese piso representa sobre la
+    # renta de lista de ese dia (30-oct-2026: 100,000/59,000 = 1.69x).
+    piso_premium, motivo_premium = tf.premium(fecha)
+    # Pablo, 28-oct: NO se le aplica recargo por fecha a la locacion. La
+    # investigacion no encontro sobreprecio documentado de fin de semana del Gran
+    # Premio para locaciones ni espacios —el 1.5x-2x esta medido sobre hoteles— y
+    # la tarifa por hora de ROSSO ya esta arriba del mercado de CDMX. El factor se
+    # sigue calculando, pero solo para informar el aviso: el precio de una fecha
+    # premium lo decide Pablo caso por caso, avisado por el freno de abajo.
+    factor_premium = (piso_premium / tf.RENTA[fecha.weekday()]) if piso_premium else 1.0
+    h_ini = hora_llamado(sol["hora"])
+    cabe = (not abierto) or (h_ini is not None and h_ini >= 7 and h_ini + cobradas <= limite)
+    if not abierto:
+        aviso = ""
+    elif not cabe:
+        aviso = (f" 🚫 ESE LLAMADO NO CABE: abrimos al público y la producción tiene que terminar "
+                 f"antes de las {limite}:00. Pide {cobradas} h desde las {sol['hora']}.")
+    else:
+        aviso = f" ⚠️ ese día abrimos; la producción termina antes de las {limite}:00."
+    if piso_premium:
+        aviso += (f" \U0001F534 FECHA PREMIUM: {motivo_premium}. El tarifario NO le subió "
+                  f"nada: van {dinero(referencia)} de lista. Para que decidas: esa noche, "
+                  f"como evento, la renta tiene piso de {dinero(piso_premium)}"
+                  # el factor solo informa cuando el dia ABRE. En lunes la lista son
+                  # $9,500 porque es dia cerrado, y el cociente salia en ×8.74:
+                  # un numero que desinforma mas de lo que ayuda.
+                  + (f", que es ×{factor_premium:.2f} la lista del día "
+                     f"({dinero(tf.RENTA[fecha.weekday()])})" if abierto else "")
+                  + ". DECIDE EL PRECIO ANTES DE MANDAR.")
+    elif motivo_premium:
+        aviso += f" \U0001F7E1 FECHA DE ALTA DEMANDA: {motivo_premium}. El tarifario no le subió nada."
+    if crew >= LOC_CREW_GRANDE and (crew >= LOC_CREW_SIEMPRE
+                                    or not lector.muta_crew(sol["senales"])):
+        # el mercado cobra distinto por uso: la misma locacion vale ~25% mas para
+        # campaña de marca que para filmacion de autor. El bot cobra parejo.
+        aviso += (f" 🟡 CREW DE {crew}: huele a campaña de marca con cliente final. "
+                  f"El tarifario cobra parejo — revisa si va arriba.")
     ruta_pdf = None
     try:
-        cfg = armar_cotizacion_locacion(sol, fecha, horas, crew, nec, referencia, abierto)
+        cfg = armar_cotizacion_locacion(sol, fecha, horas, crew, nec, referencia, abierto, cabe)
         ruta_pdf = os.path.join("/tmp" if os.name != "nt" else os.environ.get("TEMP", "."), cfg["archivo"])
         pdf_cotizacion.generar(cfg, ruta_pdf)
         if BUCKET:
@@ -755,15 +948,32 @@ def produccion():
         print("pdf locación fallo:", e)
         ruta_pdf = None
     telegram(
-        f"🎬 <b>Solicitud de locación</b> · folio {folio}\n"
+        ("\U0001F534 <b>NO MANDAR: la cotización no dice lo que pidió</b>\n\n"
+         if frena_lector else "")
+        + ("\U0001F534 <b>FECHA PREMIUM — REVISA EL PRECIO ANTES DE MANDAR</b>\n\n"
+           if piso_premium else "")
+        + ("" if cabe else "🚫 <b>NO MANDAR SIN REVISAR EL HORARIO</b>\n\n")
+        + f"🎬 <b>Solicitud de locación</b> · folio {folio}\n"
         f"{nombre} · <a href=\"https://wa.me/{whatsapp.lstrip('+')}\">WhatsApp</a>" + (f" · {sol['email']}" if sol['email'] else "") + "\n"
         f"{TIPOS_PRODUCCION[sol['tipo']]}" + (f" — {sol['proyecto']}" if sol['proyecto'] else "") + "\n"
         f"{dia} {fecha.day}/{fecha.month} desde las {sol['hora']} · {horas} h · equipo de {crew}{aviso}\n"
-        f"Tarifa de referencia solo del lugar: <b>{dinero(referencia)}</b> + IVA\n"
+        f"Lugar <b>{dinero(referencia)}</b> + limpieza {dinero(LOC_LIMPIEZA)} = "
+        f"{dinero(referencia + LOC_LIMPIEZA)} + IVA = "
+        f"<b>{dinero(round((referencia + LOC_LIMPIEZA) * 1.16))}</b>\n"
         + (f"Necesita (extra): {', '.join(NECESIDADES[n] for n in nec)}\n" if nec else "")
-        + (f"«{sol['mensaje']}»" if sol['mensaje'] else "")
-        + ("\n\nLa cotización en PDF va adjunta, lista para reenviar." if ruta_pdf else "")
-        + (_borrador_locacion(sol, fecha, folio, ruta_pdf) if sol["email"] else ""),
+        + (f"«{tg_txt(sol['mensaje'])}»" if sol['mensaje'] else "")
+        + ("\n\n" + lector.bloque_telegram(sol["senales"]).rstrip()
+           if sol["senales"] else "")
+        # decia «lista para reenviar» incluso cuando el aviso abria con NO MANDAR
+        + (("\n\nEl PDF va adjunto, pero NO como está: arriba dice por qué."
+            if (frena_lector or not cabe or piso_premium) else
+            "\n\nLa cotización en PDF va adjunta, lista para reenviar.") if ruta_pdf else "")
+        + (_borrador_locacion(sol, fecha, folio, ruta_pdf)
+           if sol["email"] and not frena_lector and not piso_premium else
+           (("\n\n✉️ <b>Sin borrador a propósito</b>: "
+             + ("es fecha premium y el precio hay que decidirlo."
+                if piso_premium else "lo que escribió no cuadra con lo cotizado.")
+             + " Ajusta y mándalo tú.") if sol["email"] else "")),
         ruta_pdf, os.path.basename(ruta_pdf) if ruta_pdf else None
     )
     return jsonify(ok=True, folio=folio)
@@ -789,6 +999,33 @@ def _carta_viva():
         return {}
 
 
+# Los encabezados de la carta viva vienen en español del endpoint /carta.
+# Sin esto, una cotizacion en ingles sale con dos paginas en español.
+SECCIONES_EN = {
+    "Cócteles de la casa": "House cocktails",
+    "Clásicos": "Classics",
+    "Sin alcohol": "Non-alcoholic",
+    "Destilados": "Spirits",
+    "Tequila": "Tequila",
+    "Mezcal": "Mezcal",
+    "Whisky": "Whisky",
+    "Ginebra": "Gin",
+    "Vodka": "Vodka",
+    "Ron": "Rum",
+    "Licores y vermut": "Liqueurs & vermouth",
+    "Otros": "Other",
+    "Para picar": "To share",
+}
+
+
+def _seccion(titulo, es):
+    """Traduce un encabezado de seccion, respetando el formato «A · B»."""
+    if es:
+        return titulo
+    partes = [p.strip() for p in str(titulo).split("·")]
+    return " · ".join(SECCIONES_EN.get(p, p) for p in partes if p)
+
+
 def _bloques_carta(es, lejano=False):
     """Cocina (tabla con precios) y barra (lista por seccion) desde /carta.
 
@@ -808,11 +1045,12 @@ def _bloques_carta(es, lejano=False):
             cocina = items
             continue
         if items:
-            barra.append((t, items))
+            barra.append((_seccion(t, es), items))
         for sub in subs:
             si = list(sub.get("items") or [])
             if si:
-                barra.append((f"{t} · {sub.get('titulo') or ''}".strip(" ·"), si))
+                crudo = f"{t} · {sub.get('titulo') or ''}".strip(" ·")
+                barra.append((_seccion(crudo, es), si))
     out = []
     if cocina:
         out.append({
@@ -917,12 +1155,128 @@ def _aviso_fecha(folio, fecha, sol):
     return "\n".join(lineas) + "\n\n"
 
 
+def rango_horario(h_ini, h_fin, es, respaldo=""):
+    """«7:00 pm a 10:00 pm» o «7:00 pm to 10:00 pm», segun el idioma.
+
+    La "a" estaba escrita a mano en tres lugares, asi que las cotizaciones
+    en ingles salian con ella (detectado el 19-oct-2026).
+    """
+    if h_ini is None or h_fin is None:
+        return respaldo
+    return f"{tf.hora_bonita(h_ini)} {'a' if es else 'to'} {tf.hora_bonita(h_fin)}"
+
+
+def texto_vigencia(fecha, idioma):
+    """«Cotización emitida el X, vigente hasta el Y.»
+
+    Vivia dentro de la rama exclusiva, asi que las cotizaciones de grupo
+    salian SIN vigencia: amarraban el precio indefinidamente y no apuraban
+    a nadie a cerrar una fecha que se vende una sola vez.
+
+    La vigencia nunca puede caer despues del evento, ni antes de hoy.
+    """
+    es = idioma == "es"
+    hoy = dt.date.today()
+    vence = min(hoy + dt.timedelta(days=10), fecha - dt.timedelta(days=2))
+    if vence <= hoy:
+        vence = max(hoy, fecha - dt.timedelta(days=1))
+    _hoy = tf.fecha_larga(hoy, idioma)
+    _ven = tf.fecha_larga(vence, idioma)
+    if es:
+        _hoy, _ven = _hoy[0].lower() + _hoy[1:], _ven[0].lower() + _ven[1:]
+    return (f"Cotización emitida el {_hoy}, vigente hasta el {_ven}." if es
+            else f"Proposal issued {_hoy}, valid until {_ven}.")
+
+
+def vinetas_grupo(calc, sol, es):
+    """Como se aparta y como se liquida una mesa de grupo.
+
+    Decia «sólo se liquida la diferencia entre el anticipo y el consumo real»,
+    que contradecia al pie de la misma tabla: con eso, un grupo que consumiera
+    menos del minimo pagaba solo lo consumido y el minimo se evaporaba.
+
+    Y depende de quien paga: con una sola cuenta el anfitrion liquida contra el
+    piso; con cuentas separadas el minimo se mide sumando las cuentas de la mesa
+    y el faltante lo cubre quien organiza.
+    """
+    minimo = dinero(calc["minimo"])
+    anticipo = dinero(calc["anticipo"])
+    invitados_pagan = sol.get("barra") == "invitados"
+
+    v = [(f"Un anticipo de {anticipo} por transferencia bloquea la reserva." if es
+          else f"A {anticipo} deposit by bank transfer holds the reservation."),
+         ("Nos confirmas el número final de invitados 48 horas antes." if es
+          else "Final guest count 48 hours before.")]
+
+    if invitados_pagan:
+        v += [
+            ("Cada invitado paga su propio consumo, en su cuenta." if es
+             else "Each guest pays their own bill."),
+            (f"El consumo mínimo se mide sumando las cuentas de todo el grupo: si entre "
+             f"todos pasan de {minimo}, nadie debe nada adicional. Si al cierre de la "
+             f"noche quedan por debajo, quien organiza cubre la diferencia más su 15%." if es
+             else f"The minimum is measured across the whole group's bills: if together you "
+                  f"go past {minimo}, nothing further is owed. If you are below it at the "
+                  f"end of the night, the host covers the difference plus its 15% service."),
+            (f"El anticipo se abona al consumo del grupo: si cubren el mínimo, se descuenta "
+             f"de la cuenta que nos indiques o se te devuelve." if es
+             else "The deposit is credited to the group's spend: if you meet the minimum it "
+                  "comes off whichever bill you tell us, or we return it."),
+        ]
+    else:
+        v += [
+            ("Todo va a una sola cuenta, a nombre de quien organiza." if es
+             else "Everything goes on one bill, in the host's name."),
+            (f"La noche se liquida contra lo que de verdad consuman, con el mínimo como "
+             f"piso: si pasan de {minimo}, se paga lo consumido; si quedan por debajo, se "
+             f"cobra el mínimo. El anticipo se descuenta de lo que resulte." if es
+             else f"On the night you settle against what you actually order, with the minimum "
+                  f"as the floor: spend above {minimo} and you pay what you spent; below it, "
+                  f"the minimum stands. The deposit comes off whichever applies."),
+        ]
+
+    v += [
+        ("El consumo mínimo es del grupo completo y se sostiene aunque asistan menos "
+         "personas de las que nos confirmes." if es
+         else "The minimum applies to the group as a whole and holds even if fewer guests "
+              "than confirmed attend."),
+        ("Precios en pesos mexicanos con IVA desglosado; el servicio no causa IVA." if es
+         else "Prices in Mexican pesos with VAT itemized; the service charge is not subject to VAT."),
+        texto_vigencia(sol["fecha"], sol["idioma"]),
+    ]
+    return v
+
+
+def _mete_respuestas(cfg, sol):
+    """Mete el bloque «Sobre lo que nos preguntaste» justo antes de la carta.
+
+    Vive aqui y no dentro de armar_cotizacion porque los diez scripts de casos
+    sueltos de rosso-eventos ejecutan esa funcion por ast con una lista fija de
+    nombres: una dependencia nueva adentro los rompe a todos.
+    """
+    b = lector.bloque_pdf(sol.get("senales") or [], sol["idioma"] == "es")
+    if not b:
+        return
+    bloques = cfg["bloques"]
+    for marcas in (("La cocina", "The kitchen", "La barra", "The bar"),
+                   ("Condiciones", "Terms")):
+        pos = next((i for i, x in enumerate(bloques)
+                    if (x.get("titulo") or "") in marcas), None)
+        if pos is not None:
+            bloques.insert(pos, b)
+            return
+    bloques.append(b)
+
+
 def armar_cotizacion(sol, calc):
     """JSON para cotizador.py a partir de la solicitud y el calculo del tarifario."""
     fecha = sol["fecha"]
     es = sol["idioma"] == "es"
     pax = sol["personas"]
     dia = tf.fecha_larga(fecha, sol["idioma"])
+    # lo necesitan las DOS ramas: la clausula de fecha lejana de la carta
+    dias_falta = (fecha - dt.date.today()).days
+    lejano = dias_falta > 90
     if calc["modalidad"] == "grupo":
         titulo = f"{sol['motivo'] or 'Tu noche'} en ROSSO" if es else f"{sol['motivo'] or 'Your night'} at ROSSO"
         filas = [
@@ -945,28 +1299,25 @@ def armar_cotizacion(sol, calc):
                       f"Todo lo que consuman en barra y cocina se abona al mínimo, no es un cargo "
                       f"aparte. El mínimo se mide a precio de carta, que ya incluye IVA: "
                       f"{dinero(calc['minimo'])}, o {dinero(calc['por_persona'])} por persona.") if es else
-                     ("Reserved area with dedicated service; ROSSO stays open to the public. "
-                      "Everything the group orders counts toward the minimum; it is not an extra charge."),
+                     (f"Reserved area with dedicated service; ROSSO stays open to the public. "
+                      f"Everything the group orders counts toward the minimum; it is not an extra "
+                      f"charge. The minimum is measured at menu prices, VAT included: "
+                      f"{dinero(calc['minimo'])}, or {dinero(calc['por_persona'])} per guest."),
              "filas": filas, "total": dinero(calc["total"]) + " MXN",
-             "etiqueta_total": "MÍNIMO A CUBRIR" if es else "MINIMUM TO COVER"},
+             # decia «MÍNIMO A CUBRIR» sobre el total, que es minimo + servicio:
+             # el minimo es el consumo, el total es lo que se paga. No es lo mismo.
+             "etiqueta_total": ("A PAGAR SI CUBREN EL MÍNIMO" if es
+                                else "PAYABLE AT THE MINIMUM")},
             {"tipo": "vinetas", "titulo": "Cómo apartar la mesa" if es else "How to hold the table",
-             "items": [
-                 (f"Un anticipo de {dinero(calc['anticipo'])} por transferencia bloquea la reserva y se abona íntegro al consumo." if es
-                  else f"A {dinero(calc['anticipo'])} deposit by bank transfer holds the reservation and is fully credited to the bill."),
-                 ("Nos confirmas el número final de invitados 48 horas antes." if es
-                  else "Final guest count 48 hours before."),
-                 ("El día del evento sólo se liquida la diferencia entre el anticipo y el consumo real." if es
-                  else "On the night you only settle the difference between the deposit and the actual bill."),
-                 ("Precios en pesos mexicanos con IVA desglosado; el servicio no causa IVA." if es
-                  else "Prices in Mexican pesos with VAT itemized; the service charge is not subject to VAT."),
-             ]},
-        ]
+             "items": vinetas_grupo(calc, sol, es)},
+        # sin esto el cliente comprometia un consumo minimo sin haber visto un
+        # solo precio, y en grupo el minimo ES lo unico que se le cobra
+        ] + _bloques_carta(es, lejano)
         modalidad = "Mesa reservada — ROSSO abierto al público" if es else "Reserved table — ROSSO open to the public"
     else:
         titulo = f"{sol['motivo'] or 'Evento privado'} en ROSSO" if es else f"{sol['motivo'] or 'Private event'} at ROSSO"
         h_ini, h_fin = calc.get("hora_inicio"), calc.get("hora_fin")
-        rango = (f"{tf.hora_bonita(h_ini)} a {tf.hora_bonita(h_fin)}"
-                 if h_ini is not None and h_fin is not None else sol["hora"])
+        rango = rango_horario(h_ini, h_fin, es, sol["hora"])
         fin_txt = tf.hora_bonita(h_fin) or "el cierre"
         min_carta = dinero(calc["minimo"])
         por_pax = dinero(calc["por_persona_minimo"])
@@ -1064,7 +1415,6 @@ def armar_cotizacion(sol, calc):
 
         # El anticipo: si la fecha esta a menos de 15 dias, la ventana de
         # reembolso YA paso el dia que se emite la cotizacion. Decirlo.
-        dias_falta = (fecha - dt.date.today()).days
         # El anticipo se calcula sobre lo que REALMENTE paga quien organiza:
         # en modo "cada quien paga lo suyo" el total del evento incluye un
         # consumo que no le facturamos a el, y pedirle el 50% de eso era
@@ -1092,18 +1442,8 @@ def armar_cotizacion(sol, calc):
                  f"more than 15 days ahead, it is refunded in full; within 15 days it is "
                  f"non-refundable but can be applied to a new date."))
 
-        # La vigencia nunca puede caer DESPUES del evento.
-        vence = min(dt.date.today() + dt.timedelta(days=10),
-                    fecha - dt.timedelta(days=2))
-        if vence <= dt.date.today():
-            vence = fecha - dt.timedelta(days=1)
-        _hoy = tf.fecha_larga(dt.date.today(), sol["idioma"])
-        _ven = tf.fecha_larga(vence, sol["idioma"])
-        if es:
-            _hoy, _ven = _hoy[0].lower() + _hoy[1:], _ven[0].lower() + _ven[1:]
         # Para fechas lejanas, la carta de hoy no se puede amarrar: ROSSO revisa
         # precios cada anio y el evento cae del otro lado de esa revision.
-        lejano = dias_falta > 90
         aviso_carta = fecha - dt.timedelta(days=45)
         clausula_lejana = (
             (f"Por tratarse de una fecha a {dias_falta} días, la renta y el consumo mínimo "
@@ -1117,8 +1457,11 @@ def armar_cotizacion(sol, calc):
              f"force on the night applies. If it changes we will tell you no later than "
              f"{tf.fecha_larga(aviso_carta, 'en')}, and if you do not agree you may cancel "
              f"with a full refund of the deposit within 10 days of that notice."))
-        vig = (f"Cotización emitida el {_hoy}, vigente hasta el {_ven}." if es else
-               f"Proposal issued {_hoy}, valid until {_ven}.")
+        vig = texto_vigencia(fecha, sol["idioma"])
+        # calc puede venir de una cotizacion guardada en disco de antes de
+        # este cambio, que no trae las llaves nuevas: se leen con respaldo.
+        _salto = calc.get("salto_renta") or 0
+        _h_extra = calc.get("costo_hora_extra") or calc["hora_extra"]
 
         condiciones = [
             (((f"ROSSO está cerrado al público durante todo su evento, de {rango}. Esa "
@@ -1167,13 +1510,31 @@ def armar_cotizacion(sol, calc):
              "íntegro al equipo. No se espera propina adicional." if es else
              "The 15% service charge is calculated on the event total, venue rental included, "
              "and goes in full to the team. No additional gratuity is expected."),
-            ((f"Cada hora adicional son {dinero(calc['hora_extra'])} por el espacio con IVA, "
-              f"más su 15% de servicio: {dinero(round(calc['hora_extra'] * (1 + tf.SERVICIO)))} "
-              f"en total, más el consumo de esa hora."
-              + ("" if calc.get("pasa_cierre") else " Cerramos a las 2:00 am.")) if es else
-             (f"Each additional hour is {dinero(calc['hora_extra'])} for the venue with VAT, plus "
-              f"its 15% service charge: {dinero(round(calc['hora_extra'] * (1 + tf.SERVICIO)))} "
-              f"in all, plus that hour's consumption. We close at 2:00 am.")),
+            # El precio de la hora adicional es el de la hora MAS lo que sube la
+            # renta por salir mas tarde (tarifario: salto_renta). Cuando hay
+            # salto se cotiza UNA hora: la siguiente puede traer otro distinto.
+            # Cuando el evento ya llega al cierre no hay horas que vender: la
+            # version anterior ofrecia una hora despues de las 2:00 am a precio
+            # de lista. El texto es el que Pablo ya usó a mano con un cliente.
+            ((("Su evento ya llega a las 2:00 am, nuestra hora de cierre. Cualquier "
+               "hora adicional está sujeta a disponibilidad y permiso, y se cotiza "
+               "por separado.")
+              if calc.get("pasa_cierre") else
+              (f"Una hora adicional son {dinero(_h_extra)} por el espacio con IVA, "
+               f"más su 15% de servicio: {dinero(round(_h_extra * (1 + tf.SERVICIO)))} "
+               f"en total, más el consumo de esa hora."
+               + (" Si necesitan más de una, se las cotizamos: la tarifa del espacio "
+                  "cambia según la hora a la que desocupen." if _salto else "")
+               + " Cerramos a las 2:00 am.")) if es else
+             (("Your event already runs to 2:00 am, our closing time. Any additional "
+               "hour is subject to availability and permit, and is quoted separately.")
+              if calc.get("pasa_cierre") else
+              (f"One additional hour is {dinero(_h_extra)} for the venue with VAT, plus "
+               f"its 15% service charge: {dinero(round(_h_extra * (1 + tf.SERVICIO)))} "
+               f"in all, plus that hour's consumption."
+               + (" If you need more than one, we will quote them: the venue rate depends "
+                  "on the hour you vacate." if _salto else "")
+               + " We close at 2:00 am."))),
             ("No se permite el ingreso de bebidas alcohólicas ajenas a la casa." if es else
              "Outside alcohol is not permitted."),
             ("El número final de invitados se confirma a más tardar 48 horas antes." if es else
@@ -1182,13 +1543,28 @@ def armar_cotizacion(sol, calc):
              "confirmar y, si lo requieren, el número de orden de compra." if es else
              "We invoice with VAT itemized. Send us your tax details on confirmation and, if "
              "you need it, a purchase order number."),
-            anticipo_txt + ((" Al recibirlo cerramos las reservaciones al público de esa noche. "
+            # «cerramos las reservaciones al público de esa noche» esta escrita
+            # para la exclusiva que se lleva la noche entera. En un evento que
+            # desocupa antes del cierre contradice a la primera condicion, que
+            # le promete al cliente que a esa hora la casa vuelve a recibir
+            # gente: paga el anticipo leyendo que la noche es suya y a las
+            # 10:05 pm entra gente de la calle con sus invitados todavia ahi.
+            # Esa discusion es en la puerta (27-nov-2026).
+            anticipo_txt + (((" Al recibirlo cerramos las reservaciones al público de esa noche. "
+                              if calc.get("pasa_cierre") else
+                              f" Al recibirlo cerramos las reservaciones al público hasta las "
+                              f"{fin_txt}; de esa hora en adelante la casa vuelve a recibir "
+                              f"clientes, como dice la primera condición. ")
                              + ("El saldo de la renta se liquida la noche del evento, antes de "
                                 "que inicie; la garantía, si quedara faltante, hasta el cierre."
                                 if invitados_pagan else
                                 "El saldo se liquida la noche del evento, antes de que inicie.")) if es else
-                            (" On receipt we close public reservations for that night. The balance "
-                             "is settled on the night, before the event starts.")),
+                            (((" On receipt we close public reservations for that night. ")
+                              if calc.get("pasa_cierre") else
+                              (f" On receipt we close public reservations until {fin_txt}; from "
+                               f"that hour the house takes patrons again, as the first condition "
+                               f"states. "))
+                             + "The balance is settled on the night, before the event starts.")),
             ("Precios en pesos mexicanos. Los de carta incluyen IVA; en el desglose del evento "
              "va señalado aparte. El servicio no causa IVA." if es else
              "Prices in Mexican pesos. Menu prices include VAT; in the event breakdown VAT is "
@@ -1279,11 +1655,11 @@ def armar_cotizacion(sol, calc):
         # el rango calculado, no la cadena cruda del formulario: si el cliente
         # escribio "7:30pm" el subtitulo decia 7:30 y el cuerpo 7:00 pm
         "subtitulo": (f"{dia} · {pax} {'personas' if es else 'guests'} · "
-                      + (f"{tf.hora_bonita(calc['hora_inicio'])} a {tf.hora_bonita(calc['hora_fin'])}"
-                         if calc.get("hora_fin") is not None else sol["hora"])),
+                      + rango_horario(calc.get("hora_inicio"), calc.get("hora_fin"),
+                                      es, sol["hora"])),
         "cliente": sol["nombre"], "fecha": dia,
-        "horario": (f"{tf.hora_bonita(calc['hora_inicio'])} a {tf.hora_bonita(calc['hora_fin'])}"
-                    if calc.get("hora_fin") is not None else sol["hora"]),
+        "horario": rango_horario(calc.get("hora_inicio"), calc.get("hora_fin"),
+                                 es, sol["hora"]),
         "duracion": f"{sol['horas']} {'horas' if es else 'hours'}",
         "invitados": f"{pax} {'personas' if es else 'guests'}", "modalidad": modalidad,
         "intro": (("Gracias por pensar en ROSSO. Somos un speakeasy en Puebla 329, Roma Norte. "
@@ -1318,7 +1694,7 @@ def eventos():
     # el aforo real son 50 (32 sentadas + de pie). La guarda estaba en 80 y el
     # mensaje decia 50, asi que cualquier solicitud de 51 a 80 recibia una
     # cotizacion para un grupo QUE NO CABE — y el propio PDF se contradecia
-    # ("Aforo: hasta 50"). Caso Madeline Medina, 60 personas (12-oct-2026).
+    # ("Aforo: hasta 50"). Caso real de 60 personas (12-oct-2026).
     if personas > tf.AFORO_TOTAL:
         return jsonify(error=(f"el aforo máximo de ROSSO es de {tf.AFORO_TOTAL} personas "
                               f"({tf.AFORO_SENTADOS} sentadas y el resto de pie). "
@@ -1336,6 +1712,14 @@ def eventos():
                   else "anfitrion"),
         "mensaje": _limpio(d.get("mensaje"), 1000),
     }
+    # El mensaje libre: de 38 solicitudes, 25 traian uno escrito y el bot no
+    # leia ninguno. Cinco cotizaciones salieron diciendo algo distinto de lo
+    # que el cliente habia pedido: 5 personas cotizadas como 50, las 19:00
+    # cotizadas como 8:00 pm, una fecha sin definir amarrada a un martes
+    # concreto, un tope de $5,000 contestado con $80,000, y un show pedido
+    # por el formulario de locacion.
+    sol["senales"] = lector.leer(sol["mensaje"], sol, "eventos")
+    frena_lector = lector.freno(sol["senales"])
     modalidad = tf.decidir_modalidad(personas, sol["tipo"])
     # la hora SI se pasa: sin ella revisa_horario() nunca corria y el bot
     # cotizaba eventos que terminan despues del cierre (auditoria 12-oct)
@@ -1345,6 +1729,7 @@ def eventos():
 
     # cotización en membrete: PDF para el cliente, docx editable de respaldo
     cfg = armar_cotizacion(sol, calc)
+    _mete_respuestas(cfg, sol)
     cfg["vigencia"] = fecha
     tmp = "/tmp" if os.name != "nt" else os.environ.get("TEMP", ".")
     ruta_docx = os.path.join(tmp, cfg["archivo"])
@@ -1390,6 +1775,17 @@ def eventos():
              "🚫 <b>NO MANDAR SIN REVISAR: el horario no cabe antes del cierre.</b>\n\n")
     # cuatro noches se vendieron dos veces sin que nada avisara (24-sep, 22-oct,
     # 3-nov y 14-nov): esto revisa el bucket y la agenda de cerrados.
+    # fecha premium: el bot cotizo el 31-oct-2026 (sabado del Gran Premio +
+    # Halloween + desfile de Dia de Muertos) como sabado de lista Y con
+    # descuento, en la noche mas cara del ano.
+    if calc.get("premium"):
+        freno = ("\U0001F534 <b>FECHA PREMIUM — REVISA EL PRECIO ANTES DE MANDAR</b>\n"
+                 + tg_txt(calc.get("motivo_premium") or "") + "\n"
+                 + f"Piso de renta aplicado: <b>{dinero(calc['premium'])}</b>\n\n"
+                 + freno)
+    if frena_lector:
+        freno = ("\U0001F534 <b>NO MANDAR: la cotización no dice lo que pidió</b>\n\n"
+                 + freno)
     freno = _aviso_fecha(folio, fecha, sol) + freno
     texto = (freno
              + f"🍸 <b>Solicitud de evento desde la web</b> · folio {folio}\n"
@@ -1398,11 +1794,23 @@ def eventos():
              f"{tf.fecha_larga(fecha)} · {sol['hora']} · {horas} h · <b>{personas} personas</b> · "
              f"pidió: {sol['tipo']} · idioma {sol['idioma']}"
              + (f"\nMotivo: {sol['motivo']}" if sol["motivo"] else "")
-             + (f"\nMensaje: {sol['mensaje']}" if sol["mensaje"] else "")
+             + (f"\nMensaje: {tg_txt(sol['mensaje'])}" if sol["mensaje"] else "")
+             + ("\n\n" + lector.bloque_telegram(sol["senales"]).rstrip()
+                if sol["senales"] else "")
              + f"\n\n{resumen}"
              + "".join(f"\n\n🔎 {a}" for a in calc.get("avisos", []))
-             + "\n\nLa cotización en PDF va adjunta, lista para reenviar al cliente. Al cliente sólo se le dijo que le contestamos por WhatsApp en menos de 24 h.")
-    if sol["email"] and ruta_pdf and correo_mod.configurado():
+             # decia «lista para reenviar» incluso cuando el aviso abria con
+             # NO MANDAR, que es justo lo contrario
+             + ("\n\nEl PDF va adjunto, pero NO como está: arriba dice por qué."
+                if (frena_lector or not calc.get("horario_cabe", True) or calc.get("premium"))
+                else "\n\nLa cotización en PDF va adjunta, lista para reenviar al cliente.")
+             + " Al cliente sólo se le dijo que le contestamos por WhatsApp en menos de 24 h.")
+    if frena_lector and sol["email"]:
+        # lo mas peligroso que hacia el bot: dejarle a Pablo una respuesta
+        # equivocada a un clic de distancia de salir
+        texto += ("\n\n✉️ <b>Sin borrador a propósito</b>: lo que escribió no cuadra con "
+                  "lo cotizado. Ajusta la cotización y mándala tú.")
+    elif sol["email"] and ruta_pdf and correo_mod.configurado():
         try:
             asunto = (f"Cotización ROSSO · {tf.fecha_larga(fecha, 'es')}" if sol["idioma"] == "es" else f"ROSSO proposal · {tf.fecha_larga(fecha, 'en')}")
             ok = correo_mod.crear_borrador(sol["email"], asunto, correo_mod.texto_evento(dict(sol, fecha_larga=tf.fecha_larga(fecha, sol["idioma"])), calc, folio, sol["idioma"] == "es"),
