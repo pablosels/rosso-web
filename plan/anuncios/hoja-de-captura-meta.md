@@ -1,5 +1,24 @@
 # Hoja de captura · Anuncios de Instagram para ROSSO
 
+## Corte al martes 17 de noviembre (datos de Meta, 6 oct al 17 nov)
+
+Hoy no corre nada: Quiz pausada desde el 30 de octubre; Noche fuerte y CARLA terminaron el 15 de noviembre.
+
+| Campaña | Gasto | Visitas al sitio | Costo por visita | Alcance |
+|---|---|---|---|---|
+| Quiz (6 al 30 oct) | $2,427.10 | 2,027 | $1.20 | 62,392 |
+| Noche fuerte 7-10 oct | $748.16 | 507 | $1.48 | 23,243 |
+| Noche fuerte 22-24 oct | $748.31 | 515 | $1.45 | 27,052 |
+| Noche fuerte 4-7 nov | $748.92 | 713 | $1.05 | 27,994 |
+| CARLA base (30 oct al 15 nov) | $3,669.72 | 2,517 | $1.46 | 98,078 |
+| CARLA retorno (3 al 15 nov) | $742.60 | 457 | $1.62 | 11,154 |
+| **Total** | **$9,084.81** | **6,736** | **$1.35** | |
+
+- CARLA: $4,412.32 en anuncios y 13 boletos vendidos ($8,450). El show se canceló el 15 de noviembre por la mañana (vuelo cancelado) y los boletos se devuelven. La campaña no se pausó ese día: gastó $247.23 el domingo 15 (base $199.85, retorno $47.38) antes de terminar sola a las 7:27 pm.
+- Al 3 de noviembre iban 6 boletos con $530 gastados; los $3,882 siguientes (subida a $250 + retorno) coincidieron con 7 boletos más.
+- Meta sigue sin atribuir reservaciones ni contactos a ningún anuncio.
+- Agenda de la API vacía el 17 de noviembre: sin DJs cargados no se puede generar la imagen semanal de Noche fuerte.
+
 ## Estado al martes 3 de noviembre
 
 - **CARLA**: en 4 días, 441 visitas a la página de boletos a $1.20 ($530). Boletos vendidos: 6 de 60 (1 en la sesión de 7 pm, 5 en la de 9). Para empujar la venta: conjunto base subido de $150 a $250 diarios; conjunto nuevo "CARLA · Retorno · visitó el sitio 30d + IG 365d · hasta 15 nov" a $60 diarios con el público guardado "ROSSO · Retorno" (públicos personalizados "ROSSO visitantes web 30 dias" + "ROSSO · Interactuó en Instagram 365 días", México, 21+; 1,200 a 1,400 personas). Total $310 diarios hasta el 15 de noviembre. Mismo anuncio (post carrusel) en los dos conjuntos.
