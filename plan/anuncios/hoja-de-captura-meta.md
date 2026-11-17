@@ -19,6 +19,12 @@ Hoy no corre nada: Quiz pausada desde el 30 de octubre; Noche fuerte y CARLA ter
 - Meta sigue sin atribuir reservaciones ni contactos a ningún anuncio.
 - Agenda de la API vacía el 17 de noviembre: sin DJs cargados no se puede generar la imagen semanal de Noche fuerte.
 
+## Renovación de Noche fuerte del 17 de noviembre (EN BORRADOR, incompleta)
+
+- Conjunto duplicado en borrador: "Base 25-40 radio 5 km mie-sab 16-21h (18 nov - 29 nov)", $750 del 17 al 29 de noviembre, mismo público y horario. Anuncio "Noche fuerte - semana 18-21 nov (FALTA FOTO Y TEXTO)": todavía trae la imagen y el texto del 4-7 nov; NO publicar así.
+- Faltan dos cosas: (1) los DJs de miércoles 18 a sábado 21, que no están en la hoja "Agenda ROSSO" (termina el 14 de noviembre) ni en el calendario; (2) sesión de Meta en el Chrome de Pablo para subir la imagen (el 17 nov solo había sesión en el navegador integrado de la app).
+- Al tener los DJs: `python herramientas/imagen_noche_fuerte.py`, subir la imagen, cambiar el texto principal, quitar "(FALTA FOTO Y TEXTO)" del nombre y publicar.
+
 ## Estado al martes 3 de noviembre
 
 - **CARLA**: en 4 días, 441 visitas a la página de boletos a $1.20 ($530). Boletos vendidos: 6 de 60 (1 en la sesión de 7 pm, 5 en la de 9). Para empujar la venta: conjunto base subido de $150 a $250 diarios; conjunto nuevo "CARLA · Retorno · visitó el sitio 30d + IG 365d · hasta 15 nov" a $60 diarios con el público guardado "ROSSO · Retorno" (públicos personalizados "ROSSO visitantes web 30 dias" + "ROSSO · Interactuó en Instagram 365 días", México, 21+; 1,200 a 1,400 personas). Total $310 diarios hasta el 15 de noviembre. Mismo anuncio (post carrusel) en los dos conjuntos.
