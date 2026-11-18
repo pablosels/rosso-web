@@ -15,7 +15,12 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 OUT = REPO / "plan" / "anuncios"
 TMP = REPO / "herramientas" / "_tmp_noche_fuerte"; TMP.mkdir(exist_ok=True)
 CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
-ag = json.load(urllib.request.urlopen(API + "/agenda"))
+# NOCHE_FUERTE_AGENDA=ruta.json usa ese archivo ({"hoy": "AAAA-MM-DD", "noches": [...]}) en vez de la API:
+# sirve cuando la hoja tiene las fechas en un formato que el sitio todavía no lee.
+if os.environ.get("NOCHE_FUERTE_AGENDA"):
+    ag = json.load(open(os.environ["NOCHE_FUERTE_AGENDA"], encoding="utf-8"))
+else:
+    ag = json.load(urllib.request.urlopen(API + "/agenda"))
 import datetime as _dt
 _hoy = _dt.date.fromisoformat(ag["hoy"])
 _domingo = _hoy + _dt.timedelta(days=(6 - _hoy.weekday()))          # la semana termina el domingo

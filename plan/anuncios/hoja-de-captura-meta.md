@@ -19,11 +19,13 @@ Hoy no corre nada: Quiz pausada desde el 30 de octubre; Noche fuerte y CARLA ter
 - Meta sigue sin atribuir reservaciones ni contactos a ningún anuncio.
 - Agenda de la API vacía el 17 de noviembre: sin DJs cargados no se puede generar la imagen semanal de Noche fuerte.
 
-## Renovación de Noche fuerte del 17 de noviembre (EN BORRADOR, incompleta)
+## Renovación de Noche fuerte del 18 de noviembre (publicada)
 
-- Conjunto duplicado en borrador: "Base 25-40 radio 5 km mie-sab 16-21h (18 nov - 29 nov)", $750 del 17 al 29 de noviembre, mismo público y horario. Anuncio "Noche fuerte - semana 18-21 nov (FALTA FOTO Y TEXTO)": todavía trae la imagen y el texto del 4-7 nov; NO publicar así.
-- Faltan dos cosas: (1) los DJs de miércoles 18 a sábado 21, que no están en la hoja "Agenda ROSSO" (termina el 14 de noviembre) ni en el calendario; (2) sesión de Meta en el Chrome de Pablo para subir la imagen (el 17 nov solo había sesión en el navegador integrado de la app).
-- Al tener los DJs: `python herramientas/imagen_noche_fuerte.py`, subir la imagen, cambiar el texto principal, quitar "(FALTA FOTO Y TEXTO)" del nombre y publicar.
+- Conjunto "Base 25-40 radio 5 km mie-sab 16-21h (18 nov - 29 nov)": $750 del 17 al 29 de noviembre, mismo público y horario (miércoles a sábado de 4 a 9 pm), Instagram historias y reels.
+- Anuncio "Noche fuerte - semana 18-21 nov": SAUANI, EL ASA, MINT CONDITION y 13 SOULS, con `plan/anuncios/noche-fuerte-semana-2026-11-18.jpg`, liga `/noches/?de=noche`, botón "Book now". Publicado el miércoles 18 de noviembre.
+- Ojo al terminar el asistente de medios: Meta dejó la imagen de la semana anterior como "Related media" y Reels la seguía mostrando. Hay que borrarla (botón "delete" de esa sección) antes de publicar y revisar que las dos vistas previas traigan la imagen nueva.
+- Fechas de la agenda: el equipo las escribió como "18-11" (fecha real con formato dd-mm) y la API no las leía, así que la página de noches salía sin DJs. Se arregló copiando el formato de las filas anteriores con la brocha de formato. La imagen se generó con `NOCHE_FUERTE_AGENDA=archivo.json python herramientas/imagen_noche_fuerte.py`, que salta la API.
+- El lunes 23 toca cambiar imagen y texto para la semana del 25 al 28 (el conjunto sigue hasta el 29).
 
 ## Estado al martes 3 de noviembre
 
