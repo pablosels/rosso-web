@@ -14,7 +14,11 @@
   "maps": "https://maps.google.com/?q=Rosso+Speakeasy+Puebla+329+Roma+Norte+CDMX",
   "horario": [
     [
-      "Martes a sábado",
+      "Martes",
+      "6:00 pm – 11:00 pm"
+    ],
+    [
+      "Miércoles a sábado",
       "6:00 pm – 2:00 am"
     ],
     [
@@ -29,7 +33,13 @@
   "opentable_rid": "1498843",
   "opentable_url": "https://www.opentable.com.mx/r/rosso-speakeasy-ciudad-de-mexico",
   "opentable_restref_url": "https://www.opentable.com.mx/booking/restref/availability",
-  "max_widget": 4,
+  "max_widget": 5,
+  "cierre": {
+    "desde": "2026-12-23",
+    "hasta": "2027-01-02",
+    "texto": "Cerramos del 23 de diciembre al 2 de enero.",
+    "texto_en": "Closed from December 23 to January 2."
+  },
   "aforo_sentados": 32,
   "aforo_total": 50,
   "cocina_cierra": "11:00 pm",
@@ -41,11 +51,15 @@
     3000
   ],
   "razon_social": "Rosso Speakeasy",
-  "privacidad_fecha": "17/09/2026",
+  "privacidad_fecha": "01/12/2026",
   "descripcion_en": "A bar that explores pleasure through the senses. An intimate, immersive experience hidden behind the kitchen of Pavorosso, in Roma Norte. Cocktails, music and rhythm, Tuesday to Sunday.",
   "horario_en": [
     [
-      "Tuesday to Saturday",
+      "Tuesday",
+      "6:00 pm – 11:00 pm"
+    ],
+    [
+      "Wednesday to Saturday",
       "6:00 pm – 2:00 am"
     ],
     [

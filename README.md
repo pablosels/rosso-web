@@ -38,7 +38,8 @@ sitio la lee al cargar `/carta/`; el snapshot es el respaldo y lo que ven los bu
 
 ## Reglas de negocio que viven aquí
 
-- Reservaciones hasta 4 personas por el widget de OpenTable (plan Core: $0 por comensal desde el sitio propio). 5 o más: WhatsApp.
+- Reservaciones hasta `max_widget` (5) personas por el widget de OpenTable (plan Core: $0 por comensal desde el sitio propio). 6 o más: WhatsApp (regla de Pablo, 1-dic-2026: de martes a jueves y domingo los grupos los reserva el equipo; viernes y sábado se cotizan como evento; ya no se juntan mesas ni se hacen varias reservas).
+- Cierres (p. ej. fin de año): `content/site.json` → `cierre` (`desde`, `hasta`, `texto`, `texto_en`). Pone la cinta de aviso en todo el sitio y la tira «Hoy» de la portada; se quitan solas pasado `hasta`.
 - Eventos: `api/tarifario.py` calcula renta + consumo mínimo por día de la semana (TARIFARIO.md de `rosso-eventos`) y `api/cotizador.py` arma el borrador en membrete. Nunca se publican precios de eventos.
 - Nombres de la carta: `api/overrides.json`.
 

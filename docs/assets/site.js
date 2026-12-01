@@ -177,7 +177,8 @@
       new FormData(forma).forEach(function (v, k) { datos[k] = v; });
       var pax = parseInt(datos.personas, 10) || 0;
       if (!datos.nombre || !datos.whatsapp || !datos.fecha || !datos.hora) { msg.textContent = tt("Nos faltan nombre, WhatsApp, fecha y hora.", "We need your name, WhatsApp, date and time."); msg.classList.add("error"); return; }
-      if (pax < 5) { msg.innerHTML = tt('Para 4 personas o menos reserva directo <a href="' + document.body.dataset.base + '/reservar/">aquí</a>.', 'For 4 guests or fewer, book directly <a href="' + document.body.dataset.base + '/reservar/">here</a>.'); msg.classList.add("error"); return; }
+      var maxw = parseInt(document.body.dataset.maxWidget, 10) || 5;
+      if (pax <= maxw) { msg.innerHTML = tt('Para ' + maxw + ' personas o menos reserva directo <a href="' + document.body.dataset.base + '/reservar/">aquí</a>.', 'For ' + maxw + ' guests or fewer, book directly <a href="' + document.body.dataset.base + '/reservar/">here</a>.'); msg.classList.add("error"); return; }
       if (!API) { msg.textContent = tt("El formulario todavía no está conectado; escríbenos por WhatsApp.", "The form is not connected yet; message us on WhatsApp."); msg.classList.add("error"); return; }
       var boton = forma.querySelector("button[type=submit]");
       boton.disabled = true; msg.textContent = tt("Enviando…", "Sending…");
@@ -423,6 +424,9 @@
           '<a class="enlace" href="' + esc(caja.dataset.showUrl) + '">' + tt("Boletos", "Tickets") + "</a>");
     return;
   }
+  // cierre de site.json (p. ej. fin de año): build.py pone las fechas en <body>
+  var cd = document.body.dataset.cierreDesde, ch = document.body.dataset.cierreHasta;
+  if (cd && ch && hoy >= cd && hoy <= ch) { pinta('<span class="k">' + tt("Hoy", "Today") + '</span><span class="t">' + esc(document.body.dataset.cierreTxt || "") + "</span>"); return; }
   if (dow === 1) { pinta('<span class="k">' + tt("Hoy", "Today") + '</span><span class="t">' + tt("Lunes cerrado. Nos vemos mañana desde las 6 pm.", "Closed on Mondays. See you tomorrow from 6 pm.") + "</span>"); return; }
   if (dow === 0) {
     fetch(API + "/vinilo", { mode: "cors" }).then(function (r) { return r.json(); }).then(function (d) {

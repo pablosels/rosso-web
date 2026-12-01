@@ -132,7 +132,8 @@ def pagina(titulo, cuerpo, ruta, descripcion=None, clase="", extra_head="", scri
         "acceptsReservations": SITE["opentable_url"], "menu": URL + "/carta/",
         "sameAs": [f"https://www.instagram.com/{SITE['instagram']}/", SITE["opentable_url"]],
         "openingHoursSpecification": [
-            {"@type": "OpeningHoursSpecification", "dayOfWeek": ["Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+            {"@type": "OpeningHoursSpecification", "dayOfWeek": "Tuesday", "opens": "18:00", "closes": "23:00"},
+            {"@type": "OpeningHoursSpecification", "dayOfWeek": ["Wednesday", "Thursday", "Friday", "Saturday"],
              "opens": "18:00", "closes": "02:00"},
             {"@type": "OpeningHoursSpecification", "dayOfWeek": "Sunday", "opens": "16:00", "closes": "23:00"}],
     }, ensure_ascii=False)
@@ -173,9 +174,9 @@ def pagina(titulo, cuerpo, ruta, descripcion=None, clase="", extra_head="", scri
 {extra_head}
 {pixel}
 </head>
-<body class="{clase}" data-api="{e(SITE['api'])}" data-base="{B}">
+<body class="{clase}" data-api="{e(SITE['api'])}" data-base="{B}" data-max-widget="{SITE['max_widget']}"{attrs_cierre()}>
 <a class="salto" href="#contenido">{t("Ir al contenido", "Skip to content")}</a>
-{cinta_show(ruta) if con_pixel else ""}
+{(cinta_cierre() + cinta_show(ruta)) if con_pixel else ""}
 <header class="cabecera">
   <a class="marca" href="{B}/" aria-label="ROSSO, {t('inicio', 'home')}"><img src="{A}/assets/rosso-wordmark-letras.svg" alt="ROSSO" width="1280" height="252"></a>
   <button class="menu-btn" aria-expanded="false" aria-controls="nav">{t("Menú", "Menu")}</button>
@@ -424,7 +425,7 @@ def pag_reservar():
   <h1>{t(f"Mesas hasta {SITE['max_widget']} personas, aquí mismo.", f"Tables for up to {SITE['max_widget']}, right here.")}</h1>
   <p class="nota">{t("Elige fecha, hora y personas. La confirmación llega al instante por OpenTable, sin costo.", "Pick a date, time and party size. Confirmation is instant through OpenTable, free of charge.")}</p>
 </section>
-{cine("espacio_01", t("Interior de ROSSO: bancas rojas alrededor de la barra y techo de círculos", "Inside ROSSO: red benches around the bar and a ceiling of circles"), t("32 lugares · mesas hasta 4 personas", "32 seats · tables for up to 4"), "50% 60%")}
+{cine("espacio_01", t("Interior de ROSSO: bancas rojas alrededor de la barra y techo de círculos", "Inside ROSSO: red benches around the bar and a ceiling of circles"), t(f"32 lugares · mesas hasta {SITE['max_widget']} personas", f"32 seats · tables for up to {SITE['max_widget']}"), "50% 60%")}
 <section class="reserva">
   <div class="widget-caja">
     <div class="reserva-regreso" id="r-regreso" hidden>
@@ -455,7 +456,7 @@ def pag_reservar():
   </aside>
 </section>
 """
-    return pagina(t("Reservar · ROSSO", "Book · ROSSO"), cuerpo, "/reservar/", t("Reserva tu mesa en ROSSO, Roma Norte: hasta 4 personas por OpenTable, grupos por WhatsApp.", "Book your table at ROSSO, Roma Norte: up to 4 guests on OpenTable, groups via WhatsApp."), clase="pag-reservar")
+    return pagina(t("Reservar · ROSSO", "Book · ROSSO"), cuerpo, "/reservar/", t(f"Reserva tu mesa en ROSSO, Roma Norte: hasta {SITE['max_widget']} personas por OpenTable, grupos por WhatsApp.", f"Book your table at ROSSO, Roma Norte: up to {SITE['max_widget']} guests on OpenTable, groups via WhatsApp."), clase="pag-reservar")
 
 
 def pag_eventos():
@@ -529,7 +530,7 @@ def pag_regalo():
       <li><strong>{t("Recibes el código.", "Get the code.")}</strong> {t("En pantalla al terminar, con una tarjeta para compartir o imprimir.", "On screen when you finish, with a card to share or print.")}</li>
       <li><strong>{t("Se canjea en barra.", "Redeem at the bar.")}</strong> {t("Quien lo reciba dicta el código y se descuenta de su cuenta.", "Whoever receives it reads out the code and it comes off their bill.")}</li>
     </ol>
-    <p class="nota mini">{t("Vigencia de 12 meses desde la compra. No es canjeable por efectivo. Para más de 4 personas o eventos,", "Valid for 12 months from purchase. Not redeemable for cash. For more than 4 guests or events,")} <a href="{B}/eventos/">{t("ver eventos privados", "see private events")}</a>.</p>
+    <p class="nota mini">{t(f"Vigencia de 12 meses desde la compra. No es canjeable por efectivo. Para más de {SITE['max_widget']} personas o eventos,", f"Valid for 12 months from purchase. Not redeemable for cash. For more than {SITE['max_widget']} guests or events,")} <a href="{B}/eventos/">{t("ver eventos privados", "see private events")}</a>.</p>
   </div>
   <form class="forma" id="forma-regalo" novalidate>
     <fieldset class="montos"><legend>{t("Monto", "Amount")}</legend>{opciones}</fieldset>
@@ -649,6 +650,32 @@ def horas_cortas(s):
 
 def proximo_show():
     return next(iter(shows_anunciados()), None)
+
+
+def cierre_vigente():
+    """El cierre de site.json (p. ej. fin de año) mientras no haya pasado su último día."""
+    c = SITE.get("cierre")
+    return c if c and dt.date.today().isoformat() <= c["hasta"] else None
+
+
+def attrs_cierre():
+    """Para site.js: la tira 'Hoy' de la portada dice que está cerrado en esas fechas."""
+    c = cierre_vigente()
+    if not c:
+        return ""
+    txt = c["texto"] if L == "es" else c.get("texto_en", c["texto"])
+    return f' data-cierre-desde="{e(c["desde"])}" data-cierre-hasta="{e(c["hasta"])}" data-cierre-txt="{e(txt)}"'
+
+
+def cinta_cierre():
+    """Aviso de cierre arriba de la cabecera en todo el sitio, también en la portada. site.js lo quita
+    pasado el último día aunque nadie vuelva a armar el sitio."""
+    c = cierre_vigente()
+    if not c:
+        return ""
+    txt = c["texto"] if L == "es" else c.get("texto_en", c["texto"])
+    return (f'<div class="cinta" data-show-hasta="{e(c["hasta"])}"><span class="cinta-k">{t("Aviso", "Notice")}</span>'
+            f'<span class="cinta-t">{e(txt)}</span></div>')
 
 
 def cinta_show(ruta):
@@ -904,7 +931,7 @@ def pag_privacidad():
   <p><strong>What we collect.</strong> Name, WhatsApp number and, if you give them, email and birthday (day and month). When you book or request a quote, also the date, time and party size. When you buy a show ticket, your name, email and, if you give it, WhatsApp, so you are on the door list.</p>
   <p><strong>What for.</strong> To tell you about special nights, guest DJs and menu news; to buy you a birthday cocktail; to handle your booking or quote; and to measure where our visits come from, without identifying you. The site uses the Meta pixel to measure the results of our Instagram and Facebook ads; you can limit it in your Meta account's ad settings.</p>
   <p><strong>How often.</strong> No more than two messages a month. Opt out any time by replying "baja" on WhatsApp or writing to hola@rossospeakeasy.com.</p>
-  <p><strong>Who we share it with.</strong> No one. Data is stored on Google services; gift card and ticket payments are processed by Stripe and reservations for up to 4 guests go through OpenTable, each under their own terms.</p>
+  <p><strong>Who we share it with.</strong> No one. Data is stored on Google services; gift card and ticket payments are processed by Stripe and reservations for up to {SITE['max_widget']} guests go through OpenTable, each under their own terms.</p>
   <p><strong>Your rights.</strong> You can access, correct, delete or object to the use of your data, or withdraw consent, by writing to <a href="mailto:hola@rossospeakeasy.com">hola@rossospeakeasy.com</a>. We answer within 20 business days. The Spanish version at <a href="{A}/privacidad/">rossospeakeasy.com/privacidad</a> is the binding one.</p>
   <p class="mini">Last updated: {SITE.get('privacidad_fecha', '05/09/2026')}.</p>
 </section>
@@ -921,7 +948,7 @@ def pag_privacidad():
   <p><strong>Datos que recabamos.</strong> Nombre, número de WhatsApp y, si nos los das, correo electrónico y fecha de cumpleaños (día y mes). Al reservar o cotizar un evento, también la fecha, hora y número de personas. Al comprar un boleto para un show, tu nombre, correo y, si nos lo das, WhatsApp, para que estés en la lista de la puerta.</p>
   <p><strong>Para qué.</strong> Para avisarte de noches especiales, DJs invitados y novedades de la carta; para invitarte un cóctel en tu cumpleaños; para atender tu reservación o cotización; y para medir de dónde llegan nuestras visitas, sin identificarte. El sitio usa el píxel de Meta para medir el resultado de nuestros anuncios en Instagram y Facebook; puedes limitarlo desde la configuración de anuncios de tu cuenta de Meta. No usamos tus datos para ningún otro fin.</p>
   <p><strong>Cuántos mensajes.</strong> No más de dos al mes. Puedes darte de baja en cualquier momento contestando "baja" al WhatsApp o escribiendo a hola@rossospeakeasy.com.</p>
-  <p><strong>Con quién se comparten.</strong> Con nadie. Los datos se guardan en servicios de Google (hojas de cálculo y nube) y, si compras una tarjeta de regalo o un boleto, el pago lo procesa Stripe con sus propios términos. Las reservaciones de hasta 4 personas se hacen a través de OpenTable, sujeto a su aviso de privacidad.</p>
+  <p><strong>Con quién se comparten.</strong> Con nadie. Los datos se guardan en servicios de Google (hojas de cálculo y nube) y, si compras una tarjeta de regalo o un boleto, el pago lo procesa Stripe con sus propios términos. Las reservaciones de hasta {SITE['max_widget']} personas se hacen a través de OpenTable, sujeto a su aviso de privacidad.</p>
   <p><strong>Tus derechos (ARCO).</strong> Puedes acceder, rectificar, cancelar u oponerte al uso de tus datos, o revocar tu consentimiento, escribiendo a <a href="mailto:hola@rossospeakeasy.com">hola@rossospeakeasy.com</a> con tu nombre y el dato que quieres consultar o borrar. Respondemos en un máximo de 20 días hábiles.</p>
   <p><strong>Cambios.</strong> Si este aviso cambia, publicamos la nueva versión en esta misma página.</p>
   <p class="mini">Última actualización: {SITE.get('privacidad_fecha', '05/09/2026')}.</p>
@@ -1028,7 +1055,7 @@ def pag_dj():
       <div class="dj-llegar">
         <div class="etiqueta">{t("Cómo llegar", "How to get in")}</div>
         <p>{t("Puebla 329, Roma Norte. Entras por Pavorosso, cruzas la cocina y abres la cortina roja. La cabina es lo primero que ves.", "Puebla 329, Roma Norte. Walk in through Pavorosso, cross the kitchen and pull back the red curtain. The booth is the first thing you see.")}</p>
-        <p class="nota">{t("Sesión de 9 pm a 1 am · sin cover · mesas de hasta 4 personas con reserva; grupos por", "Session 9 pm to 1 am · no cover · tables for up to 4 with a booking; groups via")} <a href="{wa(t('Hola, ROSSO. Quiero reservar para un grupo.', 'Hi ROSSO, I would like to book for a group.'))}">WhatsApp</a>.</p>
+        <p class="nota">{t(f"Sesión de 9 pm a 1 am · sin cover · mesas de hasta {SITE['max_widget']} personas con reserva; grupos por", f"Session 9 pm to 1 am · no cover · tables for up to {SITE['max_widget']} with a booking; groups via")} <a href="{wa(t('Hola, ROSSO. Quiero reservar para un grupo.', 'Hi ROSSO, I would like to book for a group.'))}">WhatsApp</a>.</p>
       </div>
     </div>
   </div>
