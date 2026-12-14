@@ -282,6 +282,14 @@ def recordatorio_agenda():
     else:
         texto = f"🎧 <b>Agenda de la semana</b>: completa. Ya está en rossospeakeasy.com/noches/\n{liga}"
     try:
+        malas = agenda_mod.ilegibles()
+        if malas:
+            texto += ("\n\n⚠️ <b>Fechas que no pude leer</b> (esas noches NO salen en el sitio): "
+                      + "; ".join(f"fila {n}: «{tg_txt(f)}» {tg_txt(dj)}" for n, f, dj in malas[:8])
+                      + ". Escríbelas como 2026-12-18 o 18/12/2026.")
+    except Exception as e:
+        print("fechas ilegibles fallo:", e)
+    try:
         pendientes = agenda_mod.pagos_pendientes()
     except Exception:
         pendientes = []

@@ -37,7 +37,7 @@ def _fecha(txt, hoy=None):
     proximos meses se toma como el volteo."""
     t = (txt or "").strip()
     fecha = None
-    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d", "%m/%d/%Y"):
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d", "%m/%d/%Y", "%d/%m/%y", "%d-%m-%y"):
         try:
             fecha = dt.datetime.strptime(t, fmt).date()
             break
@@ -115,6 +115,26 @@ def leer_filas():
             "_notas": d.get("notas", ""),
         })
     out.sort(key=lambda x: (x["fecha"], x["hora"]))
+    return out
+
+
+def ilegibles():
+    """Renglones de la hoja que traen DJ pero cuya fecha no se pudo leer (se descartan del sitio).
+    Devuelve [(numero_de_fila, texto_de_la_fecha, dj)] para avisarlo en el recordatorio."""
+    if not SHEET_ID:
+        return []
+    r = _session().get(f"https://sheets.googleapis.com/v4/spreadsheets/{SHEET_ID}/values/{RANGO}", timeout=20)
+    r.raise_for_status()
+    filas = r.json().get("values", [])
+    if not filas:
+        return []
+    cab = [c.strip().lower() for c in filas[0]]
+    out = []
+    for n, f in enumerate(filas[1:], start=2):
+        d = {cab[i]: (f[i].strip() if i < len(f) else "") for i in range(len(cab))}
+        dj = d.get("dj", "")
+        if dj and not dj.lower().startswith("ejemplo") and not _fecha(d.get("fecha")):
+            out.append((n, d.get("fecha", ""), dj))
     return out
 
 

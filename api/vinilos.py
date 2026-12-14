@@ -44,7 +44,7 @@ def _session():
 def _fecha(txt, hoy):
     t = (txt or "").strip()
     f = None
-    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d", "%m/%d/%Y"):
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d", "%m/%d/%Y", "%d/%m/%y", "%d-%m-%y"):
         try:
             f = dt.datetime.strptime(t, fmt).date()
             break
