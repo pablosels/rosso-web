@@ -42,42 +42,94 @@ BLOQUE_BASE = 5        # horas incluidas en la renta; arriba de eso se cobra ext
 #
 # Pablo, 12-oct-2026: "acaba a las 12 y es dificil conseguir reservas despues
 # de esa hora, entonces hay que tener criterio para meter toda la noche".
-# Tiene razon y los datos lo confirman: lo que Rosso recupera si reabre, ya
-# castigado porque arrancar en frio no es lo mismo que una noche corrida, es
-# $2,886 a las 22:00, $573 a las 23:00 y menos de $300 a medianoche. O sea que
-# un evento que termina tarde se llevo la noche entera, dure 3 horas o 6.
+# Tiene razon y los datos lo confirman: a medianoche lo recuperable es ruido,
+# menos de $300 de contribucion en cualquier dia de la semana. O sea que un
+# evento que termina tarde se llevo la noche entera, dure 3 horas o 6.
 #
 # POR ESO EL DEFAULT ES NOCHE ENTERA y la duracion no mueve el precio: lo que
 # lo mueve es la hora de salida.
-# El ancla de las 22:00 bajo de 7% a 3% el 28-oct-2026. Con los numeros de
-# aqui arriba el 7% no se pagaba: regalaba $4,000 de renta de viernes
-# ($3,448 de contribucion) para recuperar $2,886 brutos ($2,015). El
-# empate esta en 4%, y como la reapertura ademas puede no ocurrir -- 50
-# invitados no desalojan a las 22:00 en punto -- la casa se queda con el
-# margen. Las anclas de 20:00 y 21:00 NO se tocan: de esas horas no hay
-# medicion de cuanto recupera reabrir.
-DESC_TEMPRANO = {20: 0.18, 21: 0.12, 22: 0.03, 23: 0.0}
+#
+# RECUPERA = contribucion NETA que Rosso recupera si reabre, por dia de la
+# semana y hora de salida. Sale de precios/reapertura.py sobre las 42 noches
+# del 31-ago al 11-oct-2026, y ya viene castigada por arranque en frio (55% a
+# las 21:00, 40% a las 22:00, 20% a las 23:00, 5% a medianoche) porque reabrir
+# en frio no captura lo mismo que una noche corrida desde las 7.
+#
+# El 3-nov-2026 esta tabla reemplazo un porcentaje PLANO para todos los dias,
+# {20: 0.18, 21: 0.12, 22: 0.03, 23: 0.0}, que traia dos errores:
+#   1. El ancla de las 22:00 se bajo de 7% a 3% el 28-oct citando $2,886, que
+#      es el renglon del MARTES, para mover el precio de un VIERNES. El viernes
+#      recupera $5,903 a esa hora: el doble.
+#   2. Ese mismo calculo trato los $2,886 como brutos y los volvio a deflactar
+#      a $2,015, cuando la tabla de reapertura ya sale neta de IVA y con el
+#      margen aplicado (reapertura.py: imp * FRIO / IVA * M).
+# Medido otra vez dia por dia, el plano de 18/12/3 regalaba MENOS de lo que
+# Rosso recupera en TODOS los dias y a TODAS las horas: el descuento estaba
+# corto, no largo. Y el limite que manda es siempre el pass-through: en ningun
+# dia baja la renta al punto en que convenga mas abrir normal.
+RECUPERA = {
+    1: {20:  5388, 21:  4258, 22: 2886, 23:  573},   # martes
+    2: {20:  7673, 21:  4404, 22: 2197, 23:  559},   # miercoles
+    3: {20:  9952, 21:  6675, 22: 2918, 23:  764},   # jueves
+    4: {20: 15262, 21: 10304, 22: 5903, 23: 1743},   # viernes
+    5: {20: 16652, 21: 11038, 22: 5731, 23: 1808},   # sabado
+    6: {20:  2687, 21:  1333, 22:  311, 23:    0},   # domingo
+}
+# El ancla de las 20:00 es la unica con un factor de arranque en frio
+# extrapolado (65%): de esa hora no hay medicion directa, de las demas si.
+
+# Tope COMERCIAL, no economico. El pass-through puro da 83% en martes, y no
+# porque convenga regalar la casa: es que la renta de martes ($7,500) esta
+# barata contra lo que vale esa noche. A $1,000 el documento es insostenible y
+# ancla la negociacion en el piso. Se revisa junto con RENTA[1] y RENTA[6],
+# que es donde esta el problema de fondo: abrir un martes normal deja -$1,107
+# y un domingo -$1,440, o sea que esas dos noches no cubren sus fijos.
+DESC_TOPE = 0.25
+
+# Desocupar a las 23:00 o despues no da descuento, aunque la medicion diga que
+# todavia se recupera entre 3% y 9%: a esa hora un grupo no sale en punto y la
+# reapertura puede simplemente no ocurrir. Criterio de Pablo del 12-oct, se
+# respeta. El ancla de las 23:00 entra en cero a la interpolacion para que el
+# descuento baje en rampa hasta ahi en vez de caer de golpe.
+DESC_CORTE = 23
 
 
-def descuento_temprano(fin_abs):
-    """Descuento sobre la renta segun la hora a la que desocupan.
+def descuento_temprano(fin_abs, dow=None):
+    """Descuento sobre la renta segun la hora a la que desocupan y el dia.
 
-    Se interpola entre los anclajes en vez de usar escalones: con la tabla
-    seca, salir a las 22:00 daba 7% y salir a las 22:01 daba 0%.
+    El descuento devuelve al cliente la contribucion que Rosso recupera al
+    reabrir esa noche, dividida entre la renta neta del dia. Se interpola entre
+    las horas medidas en vez de usar escalones: con la tabla seca, salir a las
+    22:00 daba descuento y salir a las 22:01 daba cero.
+
+    Sin `dow` no hay descuento. Es a proposito: cuanto se recupera depende del
+    dia, y usar el numero de un dia para fijar el precio de otro fue justo el
+    error que esta version corrige.
     """
-    if fin_abs is None:
+    if fin_abs is None or dow is None:
         return 0.0
-    ks = sorted(DESC_TEMPRANO)
-    if fin_abs <= ks[0]:
-        return DESC_TEMPRANO[ks[0]]
-    if fin_abs >= ks[-1]:
+    curva = RECUPERA.get(dow)
+    if not curva:
+        return 0.0                 # lunes: Rosso no abre, no hay noche que recuperar
+    neta = RENTA.get(dow, 0) / 1.16
+    if neta <= 0:
         return 0.0
-    lo = max(k for k in ks if k <= fin_abs)
-    hi = min(k for k in ks if k >= fin_abs)
-    if lo == hi:
-        return DESC_TEMPRANO[lo]
-    t = (fin_abs - lo) / (hi - lo)
-    return DESC_TEMPRANO[lo] + (DESC_TEMPRANO[hi] - DESC_TEMPRANO[lo]) * t
+    if fin_abs >= DESC_CORTE:
+        return 0.0
+    # el ancla del corte entra en cero: asi la rampa baja hasta ahi y no cae de golpe
+    pts = {h: (0.0 if h >= DESC_CORTE else float(v)) for h, v in curva.items()}
+    hs = sorted(pts)
+    if fin_abs <= hs[0]:
+        rec = pts[hs[0]]
+    else:
+        lo = max(h for h in hs if h <= fin_abs)
+        hi = min(h for h in hs if h >= fin_abs)
+        if lo == hi:
+            rec = pts[lo]
+        else:
+            t = (fin_abs - lo) / (hi - lo)
+            rec = pts[lo] + (pts[hi] - pts[lo]) * t
+    return min(rec / neta, DESC_TOPE)
 AFORO_SENTADOS = 32
 AFORO_TOTAL = 50
 
@@ -306,7 +358,7 @@ def cotizar_exclusiva(fecha, pax, horas=5, hora=None):
     if fin is not None and cabe:
         inicio = _hora_24(hora)
         fin_abs = inicio + horas if inicio is not None else None
-        desc = descuento_temprano(fin_abs)
+        desc = descuento_temprano(fin_abs, d)
         if desc > 0:
             renta = redondear(renta * (1 - desc), 500)
             # el piso es piso: el descuento por desocupar temprano no lo perfora
@@ -334,7 +386,7 @@ def cotizar_exclusiva(fecha, pax, horas=5, hora=None):
     # el bloque del descuento tambien arma avisos y no se toca.
     def _renta_si_salen_a(h):
         r = RENTA[d]
-        dd = descuento_temprano(h) if (h is not None and cabe) else 0.0
+        dd = descuento_temprano(h, d) if (h is not None and cabe) else 0.0
         if dd > 0:
             r = redondear(r * (1 - dd), 500)
         return max(r, piso_premium) if piso_premium else r
