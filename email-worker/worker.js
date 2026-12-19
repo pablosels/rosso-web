@@ -25,7 +25,7 @@ Nos vemos en la barra.
 
 ROSSO
 Puebla 329, Roma Norte, Ciudad de México
-Martes a sábado 6 pm – 2 am · Domingo 4 pm – 11 pm
+Martes 6 pm – 11 pm · Miércoles a sábado 6 pm – 2 am · Domingo 4 pm – 11 pm
 rossospeakeasy.com · @rosso.speakeasy`;
 
 function b64utf8(s) {
