@@ -17,8 +17,8 @@ const SILENCIO_SEG = 4 * 24 * 3600;
 const TEXTO = `Hola, gracias por escribir a ROSSO. Ya recibimos tu mensaje y te respondemos en menos de 24 horas.
 
 Mientras tanto:
-- Reservas de hasta 4 personas: https://rossospeakeasy.com/reservar/
-- Grupos de más de 4 y eventos privados: WhatsApp +52 56 6435 7899 o https://rossospeakeasy.com/eventos/
+- Reservas de hasta 5 personas: https://rossospeakeasy.com/reservar/
+- Grupos de 6 o más y eventos privados: WhatsApp +52 56 6435 7899 o https://rossospeakeasy.com/eventos/
 - Carta, horarios y DJs de la semana: https://rossospeakeasy.com
 
 Nos vemos en la barra.
