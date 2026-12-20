@@ -961,10 +961,11 @@ def pag_privacidad():
 def pag_producciones():
     hoy = dt.date.today()
     minimo = (hoy + dt.timedelta(days=2)).isoformat()
-    precio = t("$1,800 por hora con mínimo de 3 horas. Jornada de 8 horas, $12,000. Lunes, jornada completa de 12 horas, $16,000. Más IVA.",
-               "$1,800 MXN per hour, 3-hour minimum. 8-hour day, $12,000. Mondays, full 12-hour day, $16,000. Plus VAT.")
+    # Tiene que decir lo mismo que cobra el cotizador: LOC_* en api/app.py.
+    precio = t("$2,200 por hora con mínimo de 3 horas. Jornada de 8 horas, $17,000, y $2,250 cada hora extra. Lunes, jornada completa de 12 horas, $23,000. Limpieza posterior, $1,500. Más IVA.",
+               "$2,200 MXN per hour, 3-hour minimum. 8-hour day, $17,000, plus $2,250 per extra hour. Mondays, full 12-hour day, $23,000. Post-shoot cleaning, $1,500. Plus VAT.")
     tipos = [("foto", t("Fotografía", "Photography")), ("video", t("Video / comercial", "Video / commercial")), ("cine", t("Cine / serie", "Film / series")), ("redes", t("Contenido para redes", "Social content")), ("podcast", t("Podcast / grabación", "Podcast / recording")), ("otro", t("Otro", "Other"))]
-    necesidades = [("barra", t("Barra con bartender", "Bar with bartender")), ("audio", t("Audio y cabina de DJ", "Sound and DJ booth")), ("cocina", t("Cocina de Pavorosso", "Pavorosso's kitchen")), ("vestidor", t("Espacio de vestidor y maquillaje", "Dressing and makeup space")), ("carga", t("Carga y descarga por la calle", "Street loading and unloading"))]
+    necesidades = [("barra", t("Barra con bartender", "Bar with bartender")), ("audio", t("Audio y cabina de DJ", "Sound and DJ booth")), ("cocina", t("Cocina de Pavorosso", "Pavorosso's kitchen")), ("vestidor", t("Espacio de vestidor y maquillaje", "Dressing and makeup space"))]
     cuerpo = f"""
 <section class="encabezado">
   <div class="etiqueta">{t("Locación", "Location hire")}</div>
@@ -982,7 +983,7 @@ def pag_producciones():
       <dt>{t("Incluye", "Included")}</dt><dd>{t("Solo el lugar: acceso, luz de sala y energía. Bartender, barra, cocina, audio y personal se cotizan aparte.", "The venue only: access, room lighting and power. Bartender, bar, kitchen, sound and staff are quoted separately.")}</dd>
       <dt>{t("Aforo", "Capacity")}</dt><dd>{t(f"Hasta {SITE['aforo_total']} personas entre equipo y talento.", f"Up to {SITE['aforo_total']} people including crew and talent.")}</dd>
       <dt>{t("Tarifa", "Rate")}</dt><dd>{e(precio)}</dd>
-      <dt>{t("Apartado", "Booking")}</dt><dd>{t("50% para bloquear la fecha; el resto el día del llamado. Respondemos en menos de 24 horas.", "50% to hold the date; the rest on the day of the call. We answer within 24 hours.")}</dd>
+      <dt>{t("Apartado", "Booking")}</dt><dd>{t("50% para bloquear la fecha; el resto el día del llamado. Depósito en garantía de $10,000, reembolsable. Respondemos en menos de 24 horas.", "50% to hold the date; the rest on the day of the call. $10,000 refundable security deposit. We answer within 24 hours.")}</dd>
     </dl>
     <p class="nota">{t("Para fiestas y cenas privadas, la página es", "For parties and private dinners, see")} <a href="{B}/eventos/">{t("eventos", "events")}</a>.</p>
   </div>

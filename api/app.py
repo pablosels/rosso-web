@@ -715,7 +715,7 @@ LOC_CREW_SIEMPRE = 20   # de aqui arriba el aviso no se calla por mas que el men
 TIPOS_PRODUCCION = {"foto": "Fotografía", "video": "Video / comercial", "cine": "Cine / serie", "redes": "Contenido para redes",
                     "podcast": "Podcast / grabación", "otro": "Otro"}
 NECESIDADES = {"barra": "Barra con bartender", "audio": "Audio y cabina de DJ", "cocina": "Cocina de Pavorosso",
-               "vestidor": "Espacio de vestidor / maquillaje", "carga": "Carga y descarga por la calle"}
+               "vestidor": "Espacio de vestidor / maquillaje"}   # sin carga y descarga: ROSSO no tiene zona de carga (Pablo, 20-dic-2026)
 
 
 def horas_locacion(horas, abierto):
@@ -825,9 +825,8 @@ def armar_cotizacion_locacion(sol, fecha, horas, crew, nec, renta, abierto, cabe
                  f"ROSSO son 40 m² ya amueblados. Caben {LOC_ADENTRO} personas trabajando "
                  f"al mismo tiempo dentro del salón; maquillaje, vestuario, racks y "
                  f"descanso de crew se resuelven fuera.",
-                 "Carga y descarga por la calle; el acceso es por la cocina de Pavorosso. "
-                 "Si ocupan banqueta o cajones, el aviso o permiso ante la Comisión de "
-                 "Filmaciones corre por cuenta de la producción.",
+                 "Si ocupan banqueta o cajones de estacionamiento, el aviso o permiso ante "
+                 "la Comisión de Filmaciones corre por cuenta de la producción.",
                  f"La limpieza profunda posterior ({dinero(LOC_LIMPIEZA)}) ya está incluida "
                  f"en el total: el salón tiene que quedar listo para abrir, y eso no lo "
                  f"cubre la limpieza de rutina.",
