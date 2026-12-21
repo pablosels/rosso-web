@@ -5,7 +5,8 @@ Reglas de Pablo del 20-dic-2026: nada con menos de 7 días contados en la CDMX (
 del servidor), productora y «¿Qué van a grabar?» obligatorios, línea 🟡 hasta arriba del aviso
 cuando no sabemos qué van a grabar, y las condiciones nuevas del PDF.
 21-dic-2026: la cotización de locación vence 7 días antes del llamado (eventos sigue en 2),
-el depósito se reembolsa «al llamado» y la cancelación va también en la página.
+el depósito se reembolsa «al llamado», la cancelación va también en la página, y si la
+cotización vence el mismo día (pidieron justo a 7 días) el aviso abre con ⏰.
 Uso: python -I herramientas/prueba_locacion.py api"""
 import datetime as dt
 import os
@@ -47,13 +48,14 @@ class LectorNulo:
 
 C = appmod.app.test_client()
 LINEA_VAGO = "\U0001F7E1 <b>NO SABEMOS QUÉ VAN A GRABAR: pregúntalo antes de aceptar</b>"
+LINEA_HOY = "\u23F0 <b>LA COTIZACIÓN VENCE HOY: decide hoy o declínala</b>"
 CLARO = ("Videoclip del sencillo «Neón» de la banda Los Daniels para su disco nuevo; se estrena "
          "en YouTube y en el Instagram de la banda en enero.")
 
 
 def pedir(**kw):
     d = {"nombre": "Ana López", "whatsapp": "55 1234 5678", "proyecto": "Daniels Films", "tipo": "video",
-         "fecha": "2026-12-27", "hora": "9:00 am", "horas": 4, "crew": 8, "mensaje": CLARO, "canal": "prueba"}
+         "fecha": "2027-01-03", "hora": "9:00 am", "horas": 4, "crew": 8, "mensaje": CLARO, "canal": "prueba"}
     d.update(kw)
     TG.clear()
     GUARDADO.clear()
@@ -183,6 +185,37 @@ try:
     prueba("sin lector.py, un mensaje claro tampoco la lleva", r.status_code == 200 and "NO SABEMOS" not in TG[0], lineas()[:2])
 finally:
     appmod.lector = lector_real
+
+print("\n[aviso: la cotización vence hoy (Pablo, 21-dic)]")
+RELOJ["t"] = MEDIODIA   # domingo 20-dic en la CDMX
+r = pedir(fecha="2026-12-27")
+prueba("a 7 días: la ⏰ es la primera línea, en negritas, y le sigue una en blanco",
+       r.status_code == 200 and lineas()[:2] == [LINEA_HOY, ""], lineas()[:3])
+prueba("a 7 días: el resto del aviso sigue igual (🎬 después)", lineas()[2:3] and lineas()[2].startswith("🎬"),
+       lineas()[:4])
+r = pedir(fecha="2026-12-28")
+prueba("a 8 días: sin ⏰ (vence mañana)", r.status_code == 200 and "VENCE HOY" not in TG[0]
+       and lineas()[0].startswith("🎬"), lineas()[:2])
+r = pedir(fecha="2027-02-10")
+prueba("fecha lejana: sin ⏰", r.status_code == 200 and "VENCE HOY" not in TG[0], lineas()[:2])
+r = pedir(fecha="2026-12-27", mensaje="Video para redes")
+prueba("a 7 días y vago: ⏰ y luego 🟡, las dos arriba", [x for x in lineas() if x][:2] == [LINEA_HOY, LINEA_VAGO],
+       lineas()[:4])
+r = pedir(fecha="2026-12-27", email="ana@example.com")
+prueba("al cliente no le cambia nada: el PDF no dice «vence hoy»",
+       PDFS and "VENCE HOY" not in str(PDFS[0]) and "vence hoy" not in str(PDFS[0]).lower(), PDFS[:1])
+RELOJ["t"] = dt.datetime(2026, 12, 21, 2, 30, tzinfo=UTC)   # 8:30 pm del 20 en la CDMX; el servidor ya va en el 21
+r = pedir(fecha="2026-12-27")
+prueba("8:30 pm CDMX: el 27 sigue a 7 días y lleva ⏰ (se cuenta con el hoy de la CDMX)",
+       r.status_code == 200 and lineas()[:1] == [LINEA_HOY], lineas()[:2])
+r = pedir(fecha="2026-12-28")
+prueba("8:30 pm CDMX: el 28 sigue a 8 días, sin ⏰ (con la fecha UTC habría salido)",
+       r.status_code == 200 and "VENCE HOY" not in TG[0], lineas()[:2])
+RELOJ["t"] = dt.datetime(2026, 12, 21, 6, 0, tzinfo=UTC)    # medianoche: ya es el 21 en la CDMX
+r = pedir(fecha="2026-12-28")
+prueba("ya es el 21 en la CDMX: el 28 queda a 7 días y ahora sí lleva ⏰",
+       r.status_code == 200 and lineas()[:1] == [LINEA_HOY], lineas()[:2])
+RELOJ["t"] = MEDIODIA
 
 print("\n[proyecto_vago]")
 vago = appmod.proyecto_vago

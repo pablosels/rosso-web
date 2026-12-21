@@ -1123,9 +1123,14 @@ def produccion():
         print("pdf locación fallo:", e)
         ruta_pdf = None
     telegram(
-        # va antes que todo: sin saber qué graban no se acepta, sea cual sea el precio
-        ("\U0001F7E1 <b>NO SABEMOS QUÉ VAN A GRABAR: pregúntalo antes de aceptar</b>\n\n"
-         if vago else "")
+        # Pablo, 21-dic-2026: quien pide justo a 7 días recibe una cotización que
+        # vence hoy mismo (hoy de la CDMX). La web sigue pidiendo una semana; Pablo
+        # decide ese día o la declina. Al cliente no le cambia nada.
+        ("\u23F0 <b>LA COTIZACIÓN VENCE HOY: decide hoy o declínala</b>\n\n"
+         if vence <= hoy else "")
+        # sin saber qué graban no se acepta, sea cual sea el precio
+        + ("\U0001F7E1 <b>NO SABEMOS QUÉ VAN A GRABAR: pregúntalo antes de aceptar</b>\n\n"
+           if vago else "")
         + ("\U0001F534 <b>NO MANDAR: la cotización no dice lo que pidió</b>\n\n"
            if frena_lector else "")
         + ("\U0001F534 <b>FECHA PREMIUM — REVISA EL PRECIO ANTES DE MANDAR</b>\n\n"
