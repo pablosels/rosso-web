@@ -90,5 +90,6 @@ def texto_locacion(sol, folio):
             f"Te adjunto la cotización en PDF con la renta del espacio para el {sol['fecha_larga']}, "
             f"y lo que se cotiza aparte según lo que necesiten.\n\n"
             f"Si quieren hacer scouting antes, coordinamos una visita por WhatsApp al +52 56 6435 7899. "
-            f"La fecha se aparta con el 50% que indica el documento.\n\n"
+            f"La fecha se aparta con el 50% que indica el documento, una vez que aprobemos el proyecto; "
+            f"el saldo y el depósito se cubren a más tardar 48 horas antes del llamado.\n\n"
             f"Saludos,\nPablo Seldner\nROSSO · Puebla 329, Roma Norte\nrossospeakeasy.com · @rosso.speakeasy\n\nFolio {folio}")

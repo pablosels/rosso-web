@@ -15,6 +15,7 @@ import secrets
 import sys
 import threading
 import time
+import unicodedata
 
 import requests
 from flask import Flask, jsonify, request, make_response
@@ -181,6 +182,25 @@ def telegram(texto, archivo=None, nombre_archivo=None):
 
 def dinero(n):
     return "${:,.0f}".format(round(float(n)))
+
+
+# La CDMX va en UTC-6 todo el año: México quitó el horario de verano en 2022.
+CDMX = dt.timezone(dt.timedelta(hours=-6), "CDMX")
+
+
+def _ahora_utc():
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def hoy_cdmx():
+    """La fecha de HOY en la CDMX, no la del servidor.
+
+    Cloud Run corre en UTC: de las 6 pm de la CDMX en adelante dt.date.today()
+    ya va en el día siguiente, y una fecha que el formulario deja elegir salía
+    rechazada. El Dockerfile pone TZ=America/Mexico_City, pero esto no depende
+    de eso: se calcula desde UTC con el desfase fijo.
+    """
+    return _ahora_utc().astimezone(CDMX).date()
 
 
 # ------------------------------------------------------------------ PIN de barra con freno de intentos
@@ -711,11 +731,86 @@ LOC_ADENTRO = 12        # personas simultaneas trabajando en los 40 m2
 LOC_CREW_GRANDE = 15    # arriba de esto huele a campaña de marca: avisar a Pablo
 LOC_CREW_SIEMPRE = 20   # de aqui arriba el aviso no se calla por mas que el mensaje
                         # diga «proyecto chico»: con 20 personas ya no es creible
+LOC_ANTICIPACION = 7    # dias minimos entre hoy (CDMX) y el llamado (Pablo, 20-dic-2026)
+LOC_PALABRAS_MIN = 8    # con menos palabras utiles no sabemos que van a grabar
 
 TIPOS_PRODUCCION = {"foto": "Fotografía", "video": "Video / comercial", "cine": "Cine / serie", "redes": "Contenido para redes",
                     "podcast": "Podcast / grabación", "otro": "Otro"}
 NECESIDADES = {"barra": "Barra con bartender", "audio": "Audio y cabina de DJ", "cocina": "Cocina de Pavorosso",
                "vestidor": "Espacio de vestidor / maquillaje"}   # sin carga y descarga: ROSSO no tiene zona de carga (Pablo, 20-dic-2026)
+
+# Para proyecto_vago(), sin acentos y en minusculas. VACIAS no cuentan para nada:
+# conectores, saludos, «queremos», lo que habla de rentar el lugar y no del proyecto,
+# y la logistica: cuando (dias, meses, «el proximo sabado») y cuanto cuesta.
+_VACIAS = set("""
+a al algo algun alguna algunas alguno algunos ante asi aqui cada como con cual cuando de del desde
+donde e el ella ellas ellos en entre era es esa esas ese eso esos esta estas este esto estos estamos
+estan estar fue ha han hay la las le les lo los mas me mi mis muy ni no nos nosotros nuestra nuestras
+nuestro nuestros o otra otras otro otros para pero poco por porque pues que quien se sea ser si sin
+sobre son su sus tambien te tenemos tener tiene toda todas todo todos tu tus u un una unas uno unos
+usted ustedes va van vamos y ya yo
+hola buen buena buenas buenos dia dias tarde tardes noche gracias saludos favor gusto
+quiero queremos quisiera quisieramos necesito necesitamos buscamos buscando interesa interesaria
+gustaria podemos puede pueden poder seria hacer realizar
+cotizar cotizacion informacion info precio precios renta rentar espacio lugar locacion rosso bar fecha
+hora horas personas equipo
+lunes martes miercoles jueves viernes sabado sabados domingo domingos enero febrero marzo abril mayo
+junio julio agosto septiembre setiembre octubre noviembre diciembre hoy manana proximo proxima semana
+mes fin am pm somos seremos cuanto cuanta cuantos cuantas cuesta cuestan costo costos disponibilidad
+disponible disponibles
+an and are as at be but by for from hi hello i in is it its me my of on or our so that the this to us
+we will with would like want need looking thanks thank you your please quote price rent space venue
+location date about
+monday tuesday wednesday thursday friday saturday sunday january february march april may june july
+august september october november december today tomorrow next week month how much cost costs
+available availability
+""".split())
+# GENERICAS cuentan como palabra pero no como dato: nombran el formato, no el
+# proyecto. «Video comercial para redes» no dice qué, para quién ni dónde.
+_GENERICAS = set("""
+video videos videoclip comercial comerciales sesion sesiones foto fotos fotografia fotografias
+fotografica fotografico contenido contenidos red redes sociales social grabacion grabaciones grabar
+grabamos grabaremos filmar filmacion filmaciones rodaje rodar proyecto proyectos produccion
+producciones productora marca marcas cliente clientes campana campanas publicidad publicitario
+publicitaria audiovisual podcast tipo cosa cosas nuevo nueva pequeno chico sencillo empresa
+shooting shoot photoshoot photo photos photography content media commercial commercials film filming
+recording record project production brand brands client campaign ad ads
+""".split())
+
+
+def proyecto_vago(mensaje, proyecto=""):
+    """True si con lo que escribió NO sabemos qué van a grabar.
+
+    Pablo, 20-dic-2026: cotizamos a cualquiera, pero antes de aceptar ROSSO
+    tiene que saber qué se graba, para quién y dónde se publica, para ver si va
+    con la imagen del lugar. Esto solo prende la línea 🟡 del aviso de
+    Telegram: no rechaza nada ni cambia la cotización.
+
+    Determinista y conservadora (ante la duda, avisa). Cuenta sólo el mensaje:
+    la productora o proyecto es obligatoria y su nombre no dice qué se graba,
+    así que no suma, y si el mensaje la repite esas palabras tampoco cuentan.
+    Quita acentos, conectores, saludos, lo que habla de rentar el lugar, de
+    cuándo o de cuánto cuesta (_VACIAS) y los números sueltos, y es vago si:
+      · quedan menos de LOC_PALABRAS_MIN (8) palabras distintas, o
+      · menos de 2 de ellas dicen algo concreto: todo lo demás son palabras de
+        formato como video, comercial, sesión de fotos, contenido, redes o
+        grabación (_GENERICAS).
+    No truena con entradas raras: None, números o listas se leen como texto, y
+    si algo falla de todos modos cuenta como vago.
+    """
+    def utiles(x):
+        texto = unicodedata.normalize("NFKD", f"{x or ''}".lower())
+        texto = "".join(c for c in texto if not unicodedata.combining(c))
+        # «5 personas», «2027», «9am» o «10hrs» no dicen qué se graba
+        return {p for p in re.findall(r"[a-z0-9]+", texto)
+                if len(p) > 1 and p not in _VACIAS and not re.fullmatch(r"\d+(?:am|pm|hrs?|h)?", p)}
+
+    try:
+        palabras = utiles(mensaje) - utiles(proyecto)
+        concretas = palabras - _GENERICAS
+        return len(palabras) < LOC_PALABRAS_MIN or len(concretas) < 2
+    except Exception:   # noqa: BLE001
+        return True
 
 
 def horas_locacion(horas, abierto):
@@ -813,10 +908,18 @@ def armar_cotizacion_locacion(sol, fecha, horas, crew, nec, renta, abierto, cabe
                       + ["Cualquier otro requerimiento de producción que nos cuentes por WhatsApp."]},
             {"tipo": "vinetas", "titulo": "Condiciones",
              "items": [
-                 "Apartado del 50% para bloquear la fecha; el resto el día del llamado.",
-                 f"Depósito en garantía de {dinero(LOC_DEPOSITO)}, reembolsable dentro de "
-                 f"las 48 horas siguientes si el espacio se entrega sin daños. Es estándar "
-                 f"de locación y no sustituye al apartado.",
+                 # Pablo, 20-dic-2026: el saldo y el depósito ya no se cobran el día
+                 # del llamado, sino a más tardar 48 horas antes.
+                 "Apartado del 50% para bloquear la fecha; el saldo y el depósito, a más "
+                 "tardar 48 horas antes del llamado.",
+                 f"Depósito en garantía de {dinero(LOC_DEPOSITO)}: se paga junto con el saldo "
+                 f"y se reembolsa dentro de las 48 horas siguientes a la producción si el "
+                 f"espacio se entrega sin daños. Es estándar de locación y no sustituye al "
+                 f"apartado.",
+                 "La fecha se confirma cuando aprobamos el proyecto: qué se graba, para "
+                 "quién y dónde se publica.",
+                 "Cancelación: con 7 días o más de aviso, el apartado se usa para otra fecha "
+                 "dentro de los 3 meses siguientes; con menos, no se devuelve.",
                  "Carta responsiva por daños a mobiliario, barra, botellas y equipo, "
                  "firmada por la producción antes del llamado.",
                  "Copia de la póliza de responsabilidad civil de la producción, y "
@@ -861,13 +964,38 @@ def produccion():
         horas = max(1, min(14, int(d.get("horas") or 4)))
         crew = max(1, min(80, int(d.get("crew") or 0)))
     except (ValueError, TypeError):
-        return jsonify(error="revisa la fecha, las horas o el tamaño del equipo"), 400
+        return jsonify(error="revisa la fecha, las horas o el tamaño del equipo",
+                       error_en="check the date, the hours or the crew size"), 400
     nombre = _limpio(d.get("nombre"), 80)
     whatsapp = re.sub(r"[^0-9+]", "", str(d.get("whatsapp") or ""))[:16]
     if not nombre or len(whatsapp) < 10:
-        return jsonify(error="faltan nombre o WhatsApp"), 400
-    if fecha < dt.date.today():
-        return jsonify(error="la fecha ya pasó"), 400
+        return jsonify(error="faltan nombre o WhatsApp", error_en="name or WhatsApp missing"), 400
+    # Pablo, 20-dic-2026: cotizamos a cualquiera, pero ROSSO tiene que saber qué se
+    # graba, para quién y dónde se publica. El formulario ya los pide; aquí otra vez.
+    proyecto = _limpio(d.get("proyecto"), 120)
+    mensaje = _limpio(d.get("mensaje"), 1000)
+    if not proyecto:
+        return jsonify(error="Nos falta la productora o el proyecto.",
+                       error_en="We need the production company or project."), 400
+    if not mensaje:
+        return jsonify(error="Cuéntanos qué van a grabar: de qué trata, para qué marca o cliente "
+                             "y dónde se va a publicar.",
+                       error_en="Tell us what you will shoot: what it's about, for which brand or "
+                                "client, and where it will be published."), 400
+    # «hoy» es el de la CDMX: el servidor corre en UTC (ver hoy_cdmx)
+    hoy = hoy_cdmx()
+    if fecha < hoy:
+        return jsonify(error="la fecha ya pasó", error_en="that date has already passed"), 400
+    # Pablo, 20-dic-2026: no se toman locaciones con menos de una semana
+    primera = hoy + dt.timedelta(days=LOC_ANTICIPACION)
+    if fecha < primera:
+        _larga = tf.fecha_larga(primera, "es")
+        return jsonify(
+            error=(f"Pedimos al menos {LOC_ANTICIPACION} días de anticipación: la fecha más "
+                   f"próxima que podemos tomar es el {_larga[0].lower() + _larga[1:]}."),
+            error_en=(f"We ask for at least {LOC_ANTICIPACION} days' notice: the earliest date we "
+                      f"can take is {agenda_mod.DIAS_EN[primera.weekday()]}, "
+                      f"{agenda_mod.MESES_EN[primera.month - 1]} {primera.day}, {primera.year}.")), 400
     nec = d.get("necesidades") or []
     if isinstance(nec, str):
         nec = [nec]
@@ -879,13 +1007,15 @@ def produccion():
     sol = {
         "recibida": dt.datetime.now().isoformat(timespec="seconds"),
         "nombre": nombre, "whatsapp": whatsapp, "email": _limpio(d.get("email"), 120),
-        "proyecto": _limpio(d.get("proyecto"), 120), "tipo": tipo if tipo in TIPOS_PRODUCCION else "otro",
+        "proyecto": proyecto, "tipo": tipo if tipo in TIPOS_PRODUCCION else "otro",
         "fecha": fecha.isoformat(), "hora": _limpio(d.get("hora"), 10) or "9:00 am", "horas": horas, "crew": crew,
-        "necesidades": nec, "mensaje": _limpio(d.get("mensaje"), 1000),
+        "necesidades": nec, "mensaje": mensaje,
         "canal": _limpio(d.get("canal"), 24) or "directo",
     }
     sol["senales"] = lector.leer(sol["mensaje"], sol, "locacion")
     frena_lector = lector.freno(sol["senales"])
+    # no depende de lector: si ese módulo no cargó (_LectorNulo), la línea 🟡 sale igual
+    vago = proyecto_vago(sol["mensaje"], sol["proyecto"])
     folio = "P" + fecha.strftime("%y%m%d") + "-" + secrets.token_hex(2).upper()
     try:
         guardar(f"producciones/{folio}.json", dict(sol, folio=folio))
@@ -955,8 +1085,11 @@ def produccion():
         print("pdf locación fallo:", e)
         ruta_pdf = None
     telegram(
-        ("\U0001F534 <b>NO MANDAR: la cotización no dice lo que pidió</b>\n\n"
-         if frena_lector else "")
+        # va antes que todo: sin saber qué graban no se acepta, sea cual sea el precio
+        ("\U0001F7E1 <b>NO SABEMOS QUÉ VAN A GRABAR: pregúntalo antes de aceptar</b>\n\n"
+         if vago else "")
+        + ("\U0001F534 <b>NO MANDAR: la cotización no dice lo que pidió</b>\n\n"
+           if frena_lector else "")
         + ("\U0001F534 <b>FECHA PREMIUM — REVISA EL PRECIO ANTES DE MANDAR</b>\n\n"
            if piso_premium else "")
         + ("" if cabe else "🚫 <b>NO MANDAR SIN REVISAR EL HORARIO</b>\n\n")

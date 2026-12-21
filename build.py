@@ -960,7 +960,9 @@ def pag_privacidad():
 # ---------------------------------------------------------------- locación para producciones
 def pag_producciones():
     hoy = dt.date.today()
-    minimo = (hoy + dt.timedelta(days=2)).isoformat()
+    # Pablo, 20-dic-2026: nada con menos de una semana (LOC_ANTICIPACION en api/app.py). La
+    # página es estática y este mínimo es el del día en que se construyó: site.js lo recalcula.
+    minimo = (hoy + dt.timedelta(days=7)).isoformat()
     # Tiene que decir lo mismo que cobra el cotizador: LOC_* en api/app.py.
     precio = t("$2,200 por hora con mínimo de 3 horas. Jornada de 8 horas, $17,000, y $2,250 cada hora extra. Lunes, jornada completa de 12 horas, $23,000. Limpieza posterior, $1,500. Más IVA.",
                "$2,200 MXN per hour, 3-hour minimum. 8-hour day, $17,000, plus $2,250 per extra hour. Mondays, full 12-hour day, $23,000. Post-shoot cleaning, $1,500. Plus VAT.")
@@ -983,7 +985,7 @@ def pag_producciones():
       <dt>{t("Incluye", "Included")}</dt><dd>{t("Solo el lugar: acceso, luz de sala y energía. Bartender, barra, cocina, audio y personal se cotizan aparte.", "The venue only: access, room lighting and power. Bartender, bar, kitchen, sound and staff are quoted separately.")}</dd>
       <dt>{t("Aforo", "Capacity")}</dt><dd>{t(f"Hasta {SITE['aforo_total']} personas entre equipo y talento.", f"Up to {SITE['aforo_total']} people including crew and talent.")}</dd>
       <dt>{t("Tarifa", "Rate")}</dt><dd>{e(precio)}</dd>
-      <dt>{t("Apartado", "Booking")}</dt><dd>{t("50% para bloquear la fecha; el resto el día del llamado. Depósito en garantía de $10,000, reembolsable. Respondemos en menos de 24 horas.", "50% to hold the date; the rest on the day of the call. $10,000 refundable security deposit. We answer within 24 hours.")}</dd>
+      <dt>{t("Apartado", "Booking")}</dt><dd>{t("50% para bloquear la fecha; el saldo y un depósito en garantía de $10,000, reembolsable, a más tardar 48 horas antes del llamado. Pedimos al menos 7 días de anticipación. Respondemos en menos de 24 horas.", "50% to hold the date; the balance and a $10,000 refundable security deposit no later than 48 hours before the call. We ask for at least 7 days' notice. We answer within 24 hours.")}</dd>
     </dl>
     <p class="nota">{t("Para fiestas y cenas privadas, la página es", "For parties and private dinners, see")} <a href="{B}/eventos/">{t("eventos", "events")}</a>.</p>
   </div>
@@ -994,7 +996,7 @@ def pag_producciones():
       <div class="campo"><label for="p-email">{t("Correo", "Email")} <span>({t("opcional", "optional")})</span></label><input id="p-email" name="email" type="email" autocomplete="email"></div>
     </div>
     <div class="fila">
-      <div class="campo"><label for="p-proyecto">{t("Productora o proyecto", "Production company or project")} <span>({t("opcional", "optional")})</span></label><input id="p-proyecto" name="proyecto" maxlength="120"></div>
+      <div class="campo"><label for="p-proyecto">{t("Productora o proyecto", "Production company or project")}</label><input id="p-proyecto" name="proyecto" required maxlength="120"></div>
       <div class="campo"><label for="p-tipo">{t("Tipo de producción", "Type of production")}</label><select id="p-tipo" name="tipo">{"".join(f'<option value="{v}">{tx}</option>' for v, tx in tipos)}</select></div>
     </div>
     <div class="fila">
@@ -1006,7 +1008,7 @@ def pag_producciones():
       <div class="campo"><label for="p-crew">{t("Personas en el equipo", "Crew size")}</label><input id="p-crew" name="crew" type="number" min="1" max="80" required></div>
     </div>
     <fieldset class="opciones"><legend>{t("Necesitan", "You need")}</legend>{"".join(f'<label class="opcion"><input type="checkbox" name="necesidades" value="{v}"> <span>{tx}</span></label>' for v, tx in necesidades)}</fieldset>
-    <div class="campo"><label for="p-mensaje">{t("Cuéntanos del proyecto", "Tell us about the project")} <span>({t("opcional", "optional")})</span></label><textarea id="p-mensaje" name="mensaje" rows="3" maxlength="1000"></textarea></div>
+    <div class="campo"><label for="p-mensaje">{t("¿Qué van a grabar?", "What will you shoot?")} <span>({t("De qué trata, para qué marca o cliente y dónde se va a publicar", "What it's about, for which brand or client, and where it will be published")})</span></label><textarea id="p-mensaje" name="mensaje" rows="3" maxlength="1000" required></textarea></div>
     <div class="campo miel" aria-hidden="true"><label for="empresa_web">Sitio web</label><input id="empresa_web" name="empresa_web" tabindex="-1" autocomplete="off"></div>
     <button class="btn" type="submit">{t("Pedir cotización", "Request a quote")}</button>
     <p class="forma-msg" id="forma-msg" role="status"></p>

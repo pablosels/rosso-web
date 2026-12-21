@@ -356,14 +356,34 @@
 (function () {
   var API = document.body.dataset.api || "", forma = document.getElementById("forma-produccion"), msg = document.getElementById("forma-msg");
   if (!forma) return;
-  var tt = window.ROSSO_tt;
+  var tt = window.ROSSO_tt, EN = window.ROSSO_EN;
   function canal() { try { var g = JSON.parse(localStorage.getItem("rosso_canal") || "null"); return g && g.c ? g.c : "directo"; } catch (e) { return "directo"; } }
+  // Pablo, 20-dic-2026: nada con menos de 7 días (LOC_ANTICIPACION en api/app.py). La página es estática y su
+  // min es el del día en que se construyó: aquí se recalcula con la fecha de hoy en la CDMX, la misma que usa el API.
+  var DIAS_MIN = 7, fecha = forma.querySelector("[name=fecha]");
+  // ROSSO_hoyCDMX sale de Intl «en-CA», y hubo navegadores que lo daban como «12/20/2026»: si no llega como AAAA-MM-DD se usa
+  // la fecha del aparato. Esto no puede tronar: si tronara al cargar no habría listener y la forma se mandaría por GET.
+  function minimo() {
+    var p = /^(\d{4})-(\d{2})-(\d{2})$/.exec(typeof window.ROSSO_hoyCDMX === "function" ? String(window.ROSSO_hoyCDMX()) : ""), h = new Date();
+    p = p ? [+p[1], +p[2] - 1, +p[3]] : [h.getFullYear(), h.getMonth(), h.getDate()];
+    return new Date(Date.UTC(p[0], p[1], p[2] + DIAS_MIN)).toISOString().slice(0, 10);
+  }
+  function larga(iso) {
+    var p = iso.split("-"), w = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])).getUTCDay();
+    var D = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"], DE = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    var M = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"], ME = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    return EN ? DE[w] + ", " + ME[+p[1] - 1] + " " + (+p[2]) : D[w] + " " + (+p[2]) + " de " + M[+p[1] - 1];
+  }
+  try { if (fecha) fecha.min = minimo(); } catch (e) { /* el submit valida otra vez y el API también */ }
   forma.addEventListener("submit", function (ev) {
     ev.preventDefault();
     msg.className = "forma-msg";
     var d = { necesidades: [], canal: canal() };
-    new FormData(forma).forEach(function (v, k) { if (k === "necesidades") d.necesidades.push(v); else d[k] = v; });
-    if (!d.nombre || !d.whatsapp || !d.fecha || !d.hora || !d.crew) { msg.textContent = tt("Nos faltan nombre, WhatsApp, fecha, hora y tamaño del equipo.", "We need your name, WhatsApp, date, call time and crew size."); msg.classList.add("error"); return; }
+    new FormData(forma).forEach(function (v, k) { if (k === "necesidades") d.necesidades.push(v); else d[k] = typeof v === "string" ? v.trim() : v; });
+    if (!d.nombre || !d.whatsapp || !d.proyecto || !d.mensaje || !d.fecha || !d.hora || !d.crew) { msg.textContent = tt("Nos faltan nombre, WhatsApp, productora o proyecto, qué van a grabar, fecha, hora y tamaño del equipo.", "We need your name, WhatsApp, production company or project, what you will shoot, date, call time and crew size."); msg.classList.add("error"); return; }
+    var min = minimo();
+    if (fecha) fecha.min = min;
+    if (d.fecha < min) { msg.textContent = tt("Pedimos al menos 7 días de anticipación: la fecha más próxima que podemos tomar es el " + larga(min) + ".", "We ask for at least 7 days' notice: the earliest date we can take is " + larga(min) + "."); msg.classList.add("error"); return; }
     if (!API) { msg.textContent = tt("El formulario no está conectado; escríbenos por WhatsApp.", "The form is not connected; message us on WhatsApp."); msg.classList.add("error"); return; }
     var boton = forma.querySelector("button[type=submit]"); boton.disabled = true; msg.textContent = tt("Enviando…", "Sending…");
     fetch(API + "/produccion", { method: "POST", mode: "cors", headers: { "Content-Type": "application/json" }, body: JSON.stringify(d) })
@@ -371,7 +391,7 @@
       .then(function (res) {
         if (res.ok && res.j.ok && window.ROSSO_medir) window.ROSSO_medir("produccion_envio");
         if (res.ok && res.j.ok) { forma.reset(); msg.textContent = tt("Listo. Te escribimos por WhatsApp en menos de 24 horas (folio " + res.j.folio + ").", "Done. We will message you on WhatsApp within 24 hours (ref. " + res.j.folio + ")."); msg.classList.add("ok"); }
-        else { msg.textContent = (res.j && res.j.error) || tt("No se pudo enviar. Inténtalo otra vez.", "Could not send. Try again."); msg.classList.add("error"); }
+        else { msg.textContent = (res.j && ((EN && res.j.error_en) || res.j.error)) || tt("No se pudo enviar. Inténtalo otra vez.", "Could not send. Try again."); msg.classList.add("error"); }
       })
       .catch(function () { msg.textContent = tt("No se pudo enviar. Inténtalo otra vez o escríbenos por WhatsApp.", "Could not send. Try again or message us on WhatsApp."); msg.classList.add("error"); })
       .finally(function () { boton.disabled = false; });
