@@ -85,11 +85,20 @@ def texto_evento(sol, calc, folio, es=True):
 
 def texto_locacion(sol, folio):
     nombre = sol["nombre"].split()[0] if sol["nombre"] else ""
+    # Pablo, 21-dic-2026: la cotización de locación vence 7 días antes del llamado
+    # (app.vence_locacion); el correo dice la misma fecha que el PDF.
+    dias = sol.get("anticipacion") or 7
+    vence = sol.get("vence_larga") or ""
+    if vence:
+        vence = vence[0].lower() + vence[1:]
+    vigencia = ((f"La cotización vale hasta el {vence}, y ninguna fecha " if vence else "Ninguna fecha ")
+                + f"se aparta a menos de {dias} días del llamado.")
     return (f"Hola {nombre}:\n\n"
             f"Gracias por considerar ROSSO como locación" + (f" para {sol['proyecto']}" if sol.get("proyecto") else "") + ". "
             f"Te adjunto la cotización en PDF con la renta del espacio para el {sol['fecha_larga']}, "
             f"y lo que se cotiza aparte según lo que necesiten.\n\n"
             f"Si quieren hacer scouting antes, coordinamos una visita por WhatsApp al +52 56 6435 7899. "
             f"La fecha se aparta con el 50% que indica el documento, una vez que aprobemos el proyecto; "
-            f"el saldo y el depósito se cubren a más tardar 48 horas antes del llamado.\n\n"
+            f"el saldo y el depósito se cubren a más tardar 48 horas antes del llamado. "
+            f"{vigencia}\n\n"
             f"Saludos,\nPablo Seldner\nROSSO · Puebla 329, Roma Norte\nrossospeakeasy.com · @rosso.speakeasy\n\nFolio {folio}")

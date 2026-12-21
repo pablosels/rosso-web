@@ -732,6 +732,7 @@ LOC_CREW_GRANDE = 15    # arriba de esto huele a campaña de marca: avisar a Pab
 LOC_CREW_SIEMPRE = 20   # de aqui arriba el aviso no se calla por mas que el mensaje
                         # diga «proyecto chico»: con 20 personas ya no es creible
 LOC_ANTICIPACION = 7    # dias minimos entre hoy (CDMX) y el llamado (Pablo, 20-dic-2026)
+                        # y tambien el corte de la vigencia de su cotizacion (21-dic)
 LOC_PALABRAS_MIN = 8    # con menos palabras utiles no sabemos que van a grabar
 
 TIPOS_PRODUCCION = {"foto": "Fotografía", "video": "Video / comercial", "cine": "Cine / serie", "redes": "Contenido para redes",
@@ -837,14 +838,42 @@ def hora_llamado(texto):
     return h
 
 
+def vence_locacion(fecha, hoy):
+    """Último día en que vale una cotización de locación.
+
+    Pablo, 21-dic-2026: vence 7 días antes del llamado, y NUNCA después: si no
+    apartan a más tardar una semana antes, esa fecha ya no se acepta (así hay
+    tiempo para la carta responsiva, la póliza y el saldo). Como toda
+    cotización, tampoco vale más de 10 días. Las de eventos siguen en 2 días
+    antes (texto_vigencia sin `vence`).
+
+    /produccion no cotiza nada a menos de 7 días, así que el piso de «hoy»
+    sólo cubre una fecha que no debió llegar: nunca se imprime una vigencia
+    que ya pasó.
+    """
+    return max(hoy, min(hoy + dt.timedelta(days=10),
+                        fecha - dt.timedelta(days=LOC_ANTICIPACION)))
+
+
 def ventana_locacion(fecha):
     """Hasta qué hora puede seguir una producción el día que abrimos."""
     return 14 if fecha.weekday() == 6 else 16
 
 
-def armar_cotizacion_locacion(sol, fecha, horas, crew, nec, renta, abierto, cabe=True):
+def armar_cotizacion_locacion(sol, fecha, horas, crew, nec, renta, abierto, cabe=True,
+                              hoy=None, vence=None):
     """Cotización de locación: renta del lugar por horas + IVA; extras listados como aparte."""
     dia = tf.fecha_larga(fecha, "es")
+    # /produccion pasa hoy (el de la CDMX, ver hoy_cdmx) y vence (vence_locacion)
+    # para que el PDF y el borrador del correo digan la misma vigencia. Sin ellos
+    # solo se usan dt y LOC_: rosso-eventos/caso_16nov_gabriela.py copia esta
+    # funcion por ast con una lista fija de nombres, y hoy_cdmx o vence_locacion
+    # la tumbaban con NameError. Es la misma cuenta que vence_locacion.
+    if hoy is None:
+        hoy = dt.date.today()
+    if vence is None:
+        vence = max(hoy, min(hoy + dt.timedelta(days=10),
+                             fecha - dt.timedelta(days=LOC_ANTICIPACION)))
     cobradas = horas_locacion(horas, abierto)
     limite = ventana_locacion(fecha)
     # El documento no imprimia hora de salida: el campo HORARIO decia «Desde las
@@ -909,11 +938,12 @@ def armar_cotizacion_locacion(sol, fecha, horas, crew, nec, renta, abierto, cabe
             {"tipo": "vinetas", "titulo": "Condiciones",
              "items": [
                  # Pablo, 20-dic-2026: el saldo y el depósito ya no se cobran el día
-                 # del llamado, sino a más tardar 48 horas antes.
+                 # del llamado, sino a más tardar 48 horas antes. 21-dic: el depósito
+                 # se reembolsa contando desde el llamado («al llamado»).
                  "Apartado del 50% para bloquear la fecha; el saldo y el depósito, a más "
                  "tardar 48 horas antes del llamado.",
                  f"Depósito en garantía de {dinero(LOC_DEPOSITO)}: se paga junto con el saldo "
-                 f"y se reembolsa dentro de las 48 horas siguientes a la producción si el "
+                 f"y se reembolsa dentro de las 48 horas siguientes al llamado si el "
                  f"espacio se entrega sin daños. Es estándar de locación y no sustituye al "
                  f"apartado.",
                  "La fecha se confirma cuando aprobamos el proyecto: qué se graba, para "
@@ -933,20 +963,25 @@ def armar_cotizacion_locacion(sol, fecha, horas, crew, nec, renta, abierto, cabe
                  f"La limpieza profunda posterior ({dinero(LOC_LIMPIEZA)}) ya está incluida "
                  f"en el total: el salón tiene que quedar listo para abrir, y eso no lo "
                  f"cubre la limpieza de rutina.",
-                 "Precios en pesos mexicanos, antes de IVA. " + texto_vigencia(fecha, "es")]},
+                 "Precios en pesos mexicanos, antes de IVA. "
+                 + texto_vigencia(fecha, "es", hoy=hoy, vence=vence)
+                 + f" Ninguna fecha se aparta a menos de {LOC_ANTICIPACION} días del llamado."]},
         ],
         "cierre": f"ROSSO · WhatsApp +52 {WHATSAPP} · hola@rossospeakeasy.com · @rosso.speakeasy",
     }
 
 
-def _borrador_locacion(sol, fecha, folio, ruta_pdf):
+def _borrador_locacion(sol, fecha, folio, ruta_pdf, vence=None):
     if not correo_mod.configurado():
         return f"\n\n✉️ El cliente dejó correo: {sol['email']} (los borradores automáticos se activan con GMAIL_APP_PASSWORD)."
     if not ruta_pdf:
         return ""
     try:
         ok = correo_mod.crear_borrador(sol["email"], f"Cotización de locación ROSSO · {tf.fecha_larga(fecha, 'es')}",
-                                       correo_mod.texto_locacion(dict(sol, fecha_larga=tf.fecha_larga(fecha, 'es')), folio),
+                                       correo_mod.texto_locacion(dict(
+                                           sol, fecha_larga=tf.fecha_larga(fecha, 'es'),
+                                           vence_larga=tf.fecha_larga(vence or vence_locacion(fecha, hoy_cdmx()), 'es'),
+                                           anticipacion=LOC_ANTICIPACION), folio),
                                        ruta_pdf, os.path.basename(ruta_pdf))
         return f"\n\n✉️ Borrador listo en tu Gmail (Borradores) para {sol['email']}, desde hola@." if ok else "\n\n✉️ No se pudo dejar el borrador en Gmail."
     except Exception as e:
@@ -996,6 +1031,8 @@ def produccion():
             error_en=(f"We ask for at least {LOC_ANTICIPACION} days' notice: the earliest date we "
                       f"can take is {agenda_mod.DIAS_EN[primera.weekday()]}, "
                       f"{agenda_mod.MESES_EN[primera.month - 1]} {primera.day}, {primera.year}.")), 400
+    # Pablo, 21-dic-2026: la cotización de locación vence 7 días antes del llamado
+    vence = vence_locacion(fecha, hoy)
     nec = d.get("necesidades") or []
     if isinstance(nec, str):
         nec = [nec]
@@ -1076,7 +1113,8 @@ def produccion():
                   f"El tarifario cobra parejo — revisa si va arriba.")
     ruta_pdf = None
     try:
-        cfg = armar_cotizacion_locacion(sol, fecha, horas, crew, nec, referencia, abierto, cabe)
+        cfg = armar_cotizacion_locacion(sol, fecha, horas, crew, nec, referencia, abierto, cabe,
+                                        hoy=hoy, vence=vence)
         ruta_pdf = os.path.join("/tmp" if os.name != "nt" else os.environ.get("TEMP", "."), cfg["archivo"])
         pdf_cotizacion.generar(cfg, ruta_pdf)
         if BUCKET:
@@ -1108,7 +1146,7 @@ def produccion():
         + (("\n\nEl PDF va adjunto, pero NO como está: arriba dice por qué."
             if (frena_lector or not cabe or piso_premium) else
             "\n\nLa cotización en PDF va adjunta, lista para reenviar.") if ruta_pdf else "")
-        + (_borrador_locacion(sol, fecha, folio, ruta_pdf)
+        + (_borrador_locacion(sol, fecha, folio, ruta_pdf, vence)
            if sol["email"] and not frena_lector and not piso_premium else
            (("\n\n✉️ <b>Sin borrador a propósito</b>: "
              + ("es fecha premium y el precio hay que decidirlo."
@@ -1306,7 +1344,7 @@ def rango_horario(h_ini, h_fin, es, respaldo=""):
     return f"{tf.hora_bonita(h_ini)} {'a' if es else 'to'} {tf.hora_bonita(h_fin)}"
 
 
-def texto_vigencia(fecha, idioma):
+def texto_vigencia(fecha, idioma, hoy=None, vence=None):
     """«Cotización emitida el X, vigente hasta el Y.»
 
     Vivia dentro de la rama exclusiva, asi que las cotizaciones de grupo
@@ -1314,12 +1352,20 @@ def texto_vigencia(fecha, idioma):
     a nadie a cerrar una fecha que se vende una sola vez.
 
     La vigencia nunca puede caer despues del evento, ni antes de hoy.
+
+    Eventos la llaman sin `hoy` ni `vence`: 10 días o 2 antes del evento, con
+    la fecha del servidor, igual que siempre. La locación pasa las suyas
+    (vence_locacion, con el hoy de la CDMX). Solo usa dt y tf: los casos
+    sueltos de rosso-eventos copian esta funcion por ast con una lista fija
+    de nombres, y un nombre nuevo aqui adentro los rompe a todos.
     """
     es = idioma == "es"
-    hoy = dt.date.today()
-    vence = min(hoy + dt.timedelta(days=10), fecha - dt.timedelta(days=2))
-    if vence <= hoy:
-        vence = max(hoy, fecha - dt.timedelta(days=1))
+    if hoy is None:
+        hoy = dt.date.today()
+    if vence is None:
+        vence = min(hoy + dt.timedelta(days=10), fecha - dt.timedelta(days=2))
+        if vence <= hoy:
+            vence = max(hoy, fecha - dt.timedelta(days=1))
     _hoy = tf.fecha_larga(hoy, idioma)
     _ven = tf.fecha_larga(vence, idioma)
     if es:
