@@ -36,9 +36,9 @@
   "max_widget": 5,
   "cierre": {
     "desde": "2026-12-23",
-    "hasta": "2027-01-02",
-    "texto": "Cerramos del 23 de diciembre al 2 de enero.",
-    "texto_en": "Closed from December 23 to January 2."
+    "hasta": "2027-01-01",
+    "texto": "Cerramos del 23 de diciembre al 1 de enero. Volvemos el sábado 2, a las 6 pm.",
+    "texto_en": "Closed from December 23 to January 1. We reopen Saturday the 2nd, 6 pm."
   },
   "aforo_sentados": 32,
   "aforo_total": 50,
